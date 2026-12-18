@@ -1,0 +1,6 @@
+* text=auto eol=lf
+model/model.bin.part* binary
+model/*.json -text
+*.ttf binary
+*.onnx binary
+*.task binary

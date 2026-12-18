@@ -1,0 +1,76 @@
+# When things go wrong
+
+## setup says NOT READY
+
+- `[BLOCKED]`: neither github.com nor Hugging Face could be reached, so the speech model can't be downloaded. The
+  default model comes from github.com, which claude.ai's default network level ("package managers only") allows,
+  so this means the chat's sandbox has no internet at all. It is a one-time setting the user changes, not
+  something to work around. Tell them:
+  - Free/Pro/Max: Settings → Capabilities → "Create and edit files" (older name "Code execution and file
+    creation") on → "Use the internet while making files" (on some accounts "Allow network egress") on. The default
+    level is enough.
+  - Team/Enterprise: an owner turns network access on under Organization settings → Capabilities.
+  - Then open a new chat and attach the video again.
+- `[FAILED] ... doesn't match its checksum`: the model download was cut off or damaged. Run setup again; it starts
+  over.
+- `[MISSING] faster-whisper: pip failed`: PyPI is unreachable, meaning internet access is off entirely. Same
+  setting as above.
+- `[MISSING] ffmpeg`: outside claude.ai, ffmpeg must be installed (Windows: `winget install Gyan.FFmpeg`, Mac:
+  `brew install ffmpeg`).
+- No face finder works: only the bottom placement is possible; render with `--mode bottom` and say so.
+
+## The video can't be attached, or is too big
+
+The claude.ai docs list 30 MB per file for the code environment. Phone videos are often 100-500 MB. Options for
+the user, simplest first:
+- Export or compress the video smaller before attaching: 1080p, about 4-6 Mbit/s. A minute is then ~40 MB, so
+  shorter clips or 720p for longer ones. CapCut, the phone's share sheet ("reduce size"), or HandBrake's "Fast
+  1080p30" preset all do it. The captions are drawn at the video's own resolution, so a 1080p export still gives
+  sharp text.
+- Split a long video into parts of a minute or two and caption each.
+- Use Claude in Cowork (desktop app) or Claude Code with the video in a local folder: no upload limit, and the same
+  skill works there.
+
+## The download is too big or fails
+
+In claude.ai renders are capped at 29 MB (`--max-mb auto`). If the user says big downloads work for them, render
+with `--max-mb 0` for full quality. If a capped long video looks soft, suggest splitting it or the local route.
+
+## It takes too long, or a step was cut off
+
+- Run transcribe and render in the background with nohup and poll the log (see SKILL.md). A cut-off foreground
+  command doesn't lose the work folder: just run the step again.
+- Speed: `--preset fast` or `--preset veryfast` for render (bigger file, slightly softer at the size cap).
+  Transcribe with `--model small` only if time matters more than accuracy, because it makes more Turkish
+  mistakes.
+- Videos over ~5 minutes: consider splitting; the sandbox limits how long a task may run.
+
+## Transcription problems
+
+- Wrong language detected (e.g. Turkish detected as Azerbaijani): pass `--lang tr`.
+- Names keep coming out wrong: add them to `--prompt "..."` and transcribe again, or fix them in lines.txt.
+- Music or loud background: Whisper may skip lines or invent text in pure music. Check `transcript.txt` against
+  the times. Delete invented lines in lines.txt; don't add lines that were not spoken.
+- "no speech found": the video has no voice, or no audio track. Tell the user.
+- Two languages in one video: transcribe with the main language; fix the other language's words by hand.
+
+## Placement problems
+
+- `placements: ... tight`: close-ups where the face fills the frame. The line had to go to the bottom of the safe
+  area and may touch the chin. Offer the bottom placement for the whole video, or smaller text (`--size 0.9`).
+- Several people: the pill follows the largest face. For interviews with two people side by side, the bottom
+  placement is usually better.
+- Pill too far from the chin: `--shift -10`. Too close: `--shift 20`.
+- Text over important on-screen graphics at the bottom: use the default chin placement, or `--shift` in bottom
+  mode (negative moves it up).
+- The video already has captions burned in (a downloaded reel, an export with CapCut captions): they can't be
+  removed here, and new captions in the same place collide with them. The check sheet shows it. Tell the user,
+  and offer the placement that stays clear of the old ones, or ask for the version without captions.
+
+## Picture problems
+
+- HDR phone videos (HLG/Dolby Vision) are tone-mapped to normal SDR colours. That is the safe choice for social
+  apps, but colours can shift a little; the summary line says "HDR".
+- Rotated phone files are handled: the frame size shown is the upright one.
+- Variable frame rate is kept as it is; the sound is copied unchanged, so lip sync can't drift.
+- The output is H.264 MP4, which every app and editor accepts.
