@@ -23,8 +23,8 @@ Then either:
 - **Attach it to a chat.** Attach `video-captions.zip`, write "install", and Claude sets it up for that chat.
   Where the account allows it, Claude also offers it as a skill card you can save.
 
-The first video in a new chat takes a little longer, because the speech model (814 MB) is downloaded from this
-repository.
+The first video in a new chat takes a little longer, because the speech model (about 820 MB) is downloaded from
+this repository.
 
 ## Use
 
