@@ -25,7 +25,10 @@ HEADER = """# video-captions lines file
 # One caption per row. A blank row ends a sentence.
 # Fix words, names, numbers and punctuation; split or join rows. Keep the spoken order:
 # timings come from matching these words back to the speech. Rows starting with # are ignored.
+# *Key words* between asterisks get the style's highlight colour (bold, serif, impact...).
 """
+_OPEN = re.compile(r"^([\"“‘(«]*)\*{1,2}(?=\w)")
+_CLOSE = re.compile(r"(?<=[\w.,;:!?…%'’\"”)\]])\*{1,2}([.,;:!?…\"”’')\]]*)$")
 _FOLD = str.maketrans({"ç": "c", "ğ": "g", "ı": "i", "ö": "o", "ş": "s", "ü": "u", "â": "a", "î": "i", "û": "u",
                        "Ç": "c", "Ğ": "g", "I": "i", "İ": "i", "Ö": "o", "Ş": "s", "Ü": "u", "Â": "a", "Î": "i",
                        "Û": "u"})
@@ -43,6 +46,44 @@ def bare(word):
 
 def join(words):
     return " ".join(w["w"] for w in words)
+
+
+def marks(tokens):
+    """Words of one line without the *key word* asterisks, and which of them were marked. A mark runs from a
+    word starting with * to one ending with *, or to the end of the line. Asterisks that censor a word (s***,
+    ***) are kept: they don't start a mark."""
+    words, flags, open_ = [], [], False
+    for tok in tokens:
+        m = _OPEN.match(tok)
+        if m and not open_:
+            tok = m.group(1) + tok[m.end():]
+            open_ = True
+        flag = open_
+        if open_:
+            c = _CLOSE.search(tok)
+            if c:
+                tok = tok[:c.start()] + c.group(1)
+                open_ = False
+        words.append(tok)
+        flags.append(flag)
+    return words, flags
+
+
+def unmark(line):
+    return " ".join(marks(line.split())[0])
+
+
+def recase(word, case, lang=None):
+    """Upper or lower case with the Turkish dotted and dotless i (i/İ, ı/I) where the language needs them."""
+    if case == "upper":
+        if lang in ("tr", "az"):
+            word = word.replace("i", "İ").replace("ı", "I")
+        return word.upper()
+    if case == "lower":
+        if lang in ("tr", "az"):
+            word = word.replace("I", "ı").replace("İ", "i")
+        return word.lower()
+    return word
 
 
 # ---------------------------------------------------------------- lines file
@@ -184,11 +225,13 @@ def _spread(disp_norm, asr, asr_norm, i1, i2, j1, j2, start, end):
 def align(sentences, asr):
     """Groups (one per line) with each display word's start and end on the speech clock.
     Words are matched with difflib; edited stretches get their times from the spoken stretch they replace."""
-    disp = []
+    disp, marked = [], []
     for si, lines in enumerate(sentences):
         for li, line in enumerate(lines):
-            for w in line.split():
+            ws, flags = marks(line.split())
+            for w, f in zip(ws, flags):
                 disp.append((si, li, w))
+                marked.append(f)
     if not disp:
         return []
     dn = [norm(x[2]) for x in disp]
@@ -225,10 +268,11 @@ def align(sentences, asr):
     groups, n = [], 0
     for si, lines in enumerate(sentences):
         for li, line in enumerate(lines):
-            ws = line.split()
-            groups.append({"t": line, "words": ws, "s": start[n:n + len(ws)], "ends": end[n:n + len(ws)],
-                           "sent": si, "line": li})
-            n += len(ws)
+            k = len(line.split())
+            ws = [x[2] for x in disp[n:n + k]]
+            groups.append({"t": " ".join(ws), "words": ws, "s": start[n:n + k], "ends": end[n:n + k],
+                           "em": marked[n:n + k], "sent": si, "line": li})
+            n += k
     return groups
 
 
@@ -262,10 +306,45 @@ def spread_translation(src_groups, translated):
             a = max(0, min(firsts[k], len(ws) - 1))
             b = firsts[k + 1] if k + 1 < len(lines) else len(ws)
             b = max(a + 1, min(b, len(ws)))
-            words = line.split()
-            out.append({"t": line, "words": words, "s": [ws[a][0]] * len(words), "ends": [ws[b - 1][1]] * len(words),
-                        "sent": si, "line": k})
+            words, flags = marks(line.split())
+            out.append({"t": " ".join(words), "words": words, "s": [ws[a][0]] * len(words),
+                        "ends": [ws[b - 1][1]] * len(words), "em": flags, "sent": si, "line": k})
     return out
+
+
+def chunks(words, starts, ends, max_words, max_chars):
+    """Where to cut one caption line into the short pieces of the punchy styles (1-3 words): pieces of at most
+    max_words words and max_chars characters, cut at pauses and commas, never after a word that leans on the next
+    or before one that leans back. With max_words 1, a leaning word may still pair with its neighbour ("bir şey",
+    "ben de") when the pair is short. Returns [(i, j), ...] slices."""
+    n = len(words)
+    if n == 0:
+        return []
+    items = [{"w": w, "s": s, "e": e} for w, s, e in zip(words, starts, ends)]
+    best = [0.0] + [math.inf] * n
+    back = [0] * (n + 1)
+    for j in range(1, n + 1):
+        for i in range(j - 1, max(-1, j - max(2, max_words) - 1), -1):
+            k = j - i
+            length = len(" ".join(words[i:j]))
+            if k > 1 and length > max_chars:
+                continue
+            if k > max_words:
+                a, b = bare(words[i]), bare(words[j - 1])
+                if not (max_words == 1 and k == 2 and (a in LEAN_NEXT or b in LEAN_PREV or len(a) <= 2)):
+                    continue
+            cost = 1.0
+            if max_words > 1 and k == 1 and n > 1:
+                cost += 0.6
+            if j < n:
+                cost += max(-3.0, _break_cost(items[j - 1], items[j])) * 0.5
+            if best[i] + cost < best[j]:
+                best[j], back[j] = best[i] + cost, i
+    out, j = [], n
+    while j > 0:
+        out.append((back[j], j))
+        j = back[j]
+    return out[::-1]
 
 
 # ---------------------------------------------------------------- subtitle cues (bottom placement, SRT)
@@ -338,9 +417,10 @@ def build_cues(groups, cpl, fps, max_dur=7.0, min_dur=5 / 6, linger=0.5, lead=0.
     for g in groups:
         if wrap_two(g["words"], cpl) is None:  # one caption line too long for two rows: halve it
             half = max(1, len(g["words"]) // 2)
+            em = g.get("em") or [False] * len(g["words"])
             for part in (slice(0, half), slice(half, None)):
                 by_sent.setdefault(g["sent"], []).append(
-                    {**g, "words": g["words"][part], "s": g["s"][part], "ends": g["ends"][part]})
+                    {**g, "words": g["words"][part], "s": g["s"][part], "ends": g["ends"][part], "em": em[part]})
             continue
         by_sent.setdefault(g["sent"], []).append(g)
     for si in sorted(by_sent):
@@ -368,7 +448,8 @@ def build_cues(groups, cpl, fps, max_dur=7.0, min_dur=5 / 6, linger=0.5, lead=0.
         rows = _cue_rows(parts, cpl) or wrap_two(words, cpl) or [" ".join(words)]
         starts = [s for x in parts for s in x["s"]]
         ends = [e for x in parts for e in x["ends"]]
-        out.append({"rows": rows, "words": words, "s": starts, "ends": ends,
+        em = [f for x in parts for f in (x.get("em") or [False] * len(x["words"]))]
+        out.append({"rows": rows, "words": words, "s": starts, "ends": ends, "em": em,
                     "in": max(0.0, starts[0] - lead), "out": ends[-1] + linger})
     for k, c in enumerate(out):
         nxt = out[k + 1]["in"] if k + 1 < len(out) else None
@@ -389,11 +470,20 @@ def srt_text(cues):
     return "\r\n".join(blocks)
 
 
+def vtt_text(cues):
+    """WebVTT (web players, YouTube, Vimeo, DaVinci Resolve): the same cues as the SRT."""
+    from common import clock
+    blocks = ["WEBVTT", ""]
+    for c in cues:
+        blocks += [f"{clock(c['in'])} --> {clock(c['out'])}", *c["rows"], ""]
+    return "\n".join(blocks)
+
+
 def plain_text(sentences):
     """The transcript as paragraphs of whole sentences."""
     out = []
     for lines in sentences:
-        sent = " ".join(lines)
+        sent = " ".join(unmark(line) for line in lines)
         sent = re.sub(r"\s+([,.;:!?…])", r"\1", sent)
         out.append(sent)
     return "\n".join(out) + "\n"

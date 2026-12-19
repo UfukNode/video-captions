@@ -6,7 +6,7 @@ import subprocess
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from common import ffmpeg, short_clock
+from common import FONTS, ffmpeg, short_clock
 from plan import chin_gaps
 
 
@@ -67,7 +67,7 @@ def check(video, cards, track, geo, out_path, sheet_path, cps_limit=17):
                 picks.append((t, None))
     picks.sort()
     tile_w = min(960, video.w // 2)
-    font = ImageFont.truetype(str(geo.font_path), 22)
+    font = ImageFont.truetype(str(FONTS / "Inter-SemiBold.ttf"), 22)
     tiles = []
     for t, gap in picks:
         img = _grab(out_path, t, video.w, video.h)

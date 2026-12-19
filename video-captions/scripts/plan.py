@@ -10,38 +10,88 @@ Bottom placement: rule-based subtitle cues (two rows at most) whose bottom edge 
 --shift moves a bottom cue down (+) or up (-); under the chin it widens (+) or narrows (-) the gap to the jaw
 instead, never below 4 px, so "a little higher" can't put the text on the face."""
 import math
+from dataclasses import replace
 
 import numpy as np
-from PIL import ImageFont
 
-from common import FONTS
-from text import LEAN_NEXT, LEAN_PREV, bare, build_cues
+import fonts
+import styles
+from text import LEAN_NEXT, LEAN_PREV, bare, build_cues, chunks, recase
 
 LEAD, LINGER, MIN_ON = 0.08, 0.6, 0.3
 MARGIN_T, UP_MIN = 0.5, 3.0
+INK_REF = {"upper": "ÂĞİÖÜÇŞ0", "lower": "bdfhklâğöügjpqyşç", "keep": "ÂĞİÖÜbdfhklÇŞgjpqyşç"}
 
 
 class Geometry:
-    def __init__(self, video, style="glass", size=1.0, shift=0, safe="post"):
+    """Sizes and fonts of one style in one frame. Rows are centred on top + ph/2 (+ pitch per extra row); the
+    baseline sits `baseline` px under a row's centre. Glass and classic keep the original pill-sized rows; the other
+    styles size their rows from the font's real ink (accented capitals, descenders), outline and box padding."""
+
+    def __init__(self, video, style="glass", size=1.0, shift=0, safe="post", lang=None, mode="chin", font=None):
+        st = style if isinstance(style, styles.Style) else styles.get(style)
+        if font:
+            st = replace(st, font=font, fallback=st.fallback)
+        self.st, self.style, self.lang = st, st.name, lang
         W, H = video.w, video.h
         self.W, self.H = W, H
         self.portrait, self.wide = video.portrait, video.wide
         fk = min(W, H) / 1080
-        self.fs = max(16, round(52 * fk * size))
+        grow = st.size if mode == "chin" else min(st.size, st.bottom_size)
+        self.fs = max(16, round(52 * fk * grow * size))
         k = self.fs / 52
         self.k = k
-        self.pad = round(34 * k)
-        self.ph = round(80 * k)
-        self.pitch = round(64 * k)  # height added by a second row
-        self.baseline = 0.325 * self.fs  # a row's baseline under the row's centre
+        self.font_path = fonts.font_path(st.font)
+        self.fallback_path = fonts.font_path(st.fallback)
+        self.font = fonts.load(self.font_path, self.fs)
+        self.fallback = fonts.load(self.fallback_path, self.fs)
+        self.stroke_px = max(1, round(st.stroke * self.fs)) if st.stroke else 0
+        self.space = self.font.getlength(" ") * st.spacing
+        if not st.legacy:  # an outline, a growing word or a chip must not close the gap between two words
+            self.space += 2 * self.stroke_px + max(0.0, st.word_pop - 1) * 2.0 * self.fs
+            if st.karaoke in ("chip", "marker"):
+                self.space = max(self.space, (2 * st.chip[0] + 0.12) * self.fs)
+        ref = INK_REF[st.case]
+        box = self.font.getbbox(recase(ref, st.case, "tr"), anchor="ls")
+        self.ink_top, self.ink_bot = float(box[1]), float(box[3])
+        cap = self.font.getbbox("H", anchor="ls")
+        self.cap_h = float(-cap[1])
+        spread = 0.0
+        if st.shadow:
+            spread = max(spread, (abs(st.shadow[0]) + abs(st.shadow[1]) + 2.5 * st.shadow[2]) * self.fs)
+        if st.glow:
+            spread = max(spread, 2.5 * st.glow[0] * self.fs)
+        if st.halo:
+            spread = max(spread, (2.5 * st.halo[0] + (st.halo[2] if len(st.halo) > 2 else 0)) * self.fs)
+        if st.legacy:
+            self.pad = round(34 * k)
+            self.ph = round(80 * k)
+            self.pitch = round(64 * k)  # height added by a second row
+            self.baseline = 0.325 * self.fs  # a row's baseline under the row's centre
+            self.pad_y = 0
+            base_margin = self.fs * (0.25 if st.back == "glass" else 0.45)
+        else:
+            ink = self.ink_bot - self.ink_top
+            if st.back in ("label", "bar"):
+                self.pad, self.pad_y = round(st.pad_x * self.fs), round(st.pad_y * self.fs)
+                self.ph = round(ink + 2 * self.pad_y)
+                self.pitch = round(self.ph + st.line_gap * self.fs)
+            else:
+                edge = self.stroke_px + max(2, round(0.04 * self.fs))
+                if st.karaoke in ("chip", "marker"):
+                    edge = max(edge, round(st.chip[0] * self.fs))
+                self.pad, self.pad_y = edge, edge
+                self.ph = round(ink + 2 * edge)
+                self.pitch = round(ink + st.line_gap * self.fs + 2 * self.stroke_px)
+            self.baseline = -(self.ink_top + self.ink_bot) / 2
+            base_margin = 0.2 * self.fs
+        chip_room = st.chip[0] * self.fs + 2 if st.karaoke in ("chip", "marker") else 0
+        box_room = self.pad + 2 if st.back in ("label", "bar") else 0
+        self.margin = math.ceil(max(base_margin, self.stroke_px + spread, box_room, chip_room) + 2)
         self.gap = max(6, round(16 * fk))
         self.step = max(4, round(20 * fk))
         self.hold = round(60 * fk)
         self.shift = int(shift)
-        self.style = style
-        font_file = "Inter-SemiBold.ttf" if style == "glass" else "Inter-Bold.ttf"
-        self.font_path = FONTS / font_file
-        self.font = ImageFont.truetype(str(self.font_path), self.fs)
         if video.portrait:
             low = 0.35 if safe == "ads" else 0.21  # bottom share the apps cover (Reels/TikTok/Shorts)
             self.safe_bottom = round(H * (1 - low))
@@ -56,21 +106,37 @@ class Geometry:
             self.safe_top = round(H * 0.08)
             self.max_w = round(0.80 * W)
         self.max_text = self.max_w - 2 * self.pad
-        avg = self.font.getlength("bir iki üç dört beş altı yedi sekiz dokuz on") / 44
+        sample = self.display("bir iki üç dört beş altı yedi sekiz dokuz on")
+        avg = self.width(sample) / 44
         self.cpl = max(12, min(42, int(self.max_text / avg)))  # characters per row for bottom cues
         self.chin_chars = max(10, min(26, self.cpl))  # target length of one short chin line
 
-    def width(self, text):
-        return self.font.getlength(text)
+    def display(self, text):
+        return recase(text, self.st.case, self.lang)
 
-    def row(self, words, starts):
-        xs = [self.font.getlength(" ".join(words[:i]) + " ") if i else 0.0 for i in range(len(words))]
-        return {"words": words, "x": xs, "wpx": [self.font.getlength(w) for w in words], "t": list(starts),
-                "w": self.font.getlength(" ".join(words))}
+    def word_font(self, word):
+        return self.font if fonts.covers(self.font_path, word) else self.fallback
+
+    def wlen(self, word):
+        return self.word_font(word).getlength(word)
+
+    def width(self, text):
+        ws = text.split()
+        return sum(self.wlen(w) for w in ws) + self.space * max(0, len(ws) - 1)
+
+    def row(self, words, starts, em=None):
+        wpx = [self.wlen(w) for w in words]
+        xs, x = [], 0.0
+        for w in wpx:
+            xs.append(x)
+            x += w + self.space
+        return {"words": words, "x": xs, "wpx": wpx, "t": list(starts), "em": list(em or [False] * len(words)),
+                "w": sum(wpx) + self.space * max(0, len(words) - 1)}
 
     def describe(self):
-        return (f"text {self.fs} px, pill {self.ph} px high, max width {self.max_w} px, safe area y "
-                f"{self.safe_top}-{self.safe_bottom}, {self.cpl} characters per row in bottom cues")
+        return (f"style {self.st.name}: {self.font_path.name} {self.fs} px, rows {self.ph} px high, max width "
+                f"{self.max_w} px, safe area y {self.safe_top}-{self.safe_bottom}, {self.cpl} characters per row "
+                f"in bottom cues")
 
 
 def _split_wide(g, geo):
@@ -85,23 +151,41 @@ def _split_wide(g, geo):
         if best_score is None or score < best_score:
             best, best_score = k, score
     parts = []
+    em = g.get("em") or [False] * len(ws)
     for sl in (slice(0, best), slice(best, None)):
-        sub = {**g, "words": ws[sl], "s": g["s"][sl], "ends": g["ends"][sl]}
+        sub = {**g, "words": ws[sl], "s": g["s"][sl], "ends": g["ends"][sl], "em": em[sl]}
         sub["t"] = " ".join(sub["words"])
         parts.extend(_split_wide(sub, geo))
     return parts
+
+
+def _shown(g, geo):
+    """A caption line in the style's letter case, cut into the style's short pieces when it has a chunk size."""
+    words = [geo.display(w) for w in g["words"]]
+    em = g.get("em") or [False] * len(words)
+    g = {**g, "words": words, "t": " ".join(words), "em": em}
+    max_words, max_chars = geo.st.chunk
+    if not max_words or len(words) <= 1:
+        return [g]
+    out = []
+    for i, j in chunks(words, g["s"], g["ends"], max_words, max_chars):
+        out.append({**g, "words": words[i:j], "t": " ".join(words[i:j]), "s": g["s"][i:j],
+                    "ends": g["ends"][i:j], "em": em[i:j]})
+    return out
 
 
 def chin_cards(groups, geo, duration, karaoke=True):
     """One short line per card, timed from its words."""
     split = []
     for g in groups:
-        split.extend(_split_wide(g, geo))
+        for piece in _shown(g, geo):
+            split.extend(_split_wide(piece, geo))
+    min_on = 0.15 if geo.st.chunk[0] == 1 else (0.22 if geo.st.chunk[0] else MIN_ON)
     cards = []
     for g in split:
         if g["s"][0] >= duration - 0.05:
             continue
-        r = geo.row(g["words"], g["s"])
+        r = geo.row(g["words"], g["s"], g.get("em"))
         cards.append({"rows": [r], "s": list(g["s"]), "ends": list(g["ends"]), "sent": g["sent"],
                       "box_w": r["w"] + 2 * geo.pad, "box_h": geo.ph, "karaoke": karaoke,
                       "in": max(0.0, g["s"][0] - LEAD)})
@@ -109,8 +193,8 @@ def chin_cards(groups, geo, duration, karaoke=True):
         nxt = cards[k + 1] if k + 1 < len(cards) else None
         natural = c["ends"][-1] + LINGER
         c["out"] = min(duration, natural if nxt is None else min(natural, nxt["in"] - 0.04))
-        if c["out"] - c["in"] < MIN_ON:
-            c["out"] = min(duration, c["in"] + MIN_ON)
+        if c["out"] - c["in"] < min_on:
+            c["out"] = min(duration, c["in"] + min_on)
             if nxt is not None and nxt["in"] < c["out"] + 0.04:
                 nxt["in"] = c["out"] + 0.04
         c["joined"] = nxt is not None and nxt["in"] - c["out"] <= 0.05
@@ -124,9 +208,10 @@ def bottom_cards(groups, geo, duration, fps, karaoke=False):
         if cue["in"] >= duration - 0.05:
             continue
         rows, n = [], 0
+        em = cue.get("em") or [False] * len(cue["s"])
         for text in cue["rows"]:
-            ws = text.split()
-            rows.append(geo.row(ws, cue["s"][n:n + len(ws)]))
+            ws = [geo.display(w) for w in text.split()]
+            rows.append(geo.row(ws, cue["s"][n:n + len(ws)], em[n:n + len(ws)]))
             n += len(ws)
         box_w = max(r["w"] for r in rows) + 2 * geo.pad
         cards.append({"rows": rows, "s": cue["s"], "ends": cue["ends"], "box_w": box_w,

@@ -4,3 +4,6 @@ model/*.json -text
 *.ttf binary
 *.onnx binary
 *.task binary
+*.png binary
+*.jpg binary
+*.webp binary

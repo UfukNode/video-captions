@@ -38,12 +38,16 @@ with `--max-mb 0` for full quality. If a capped long video looks soft, suggest s
 
 ## It takes too long, or a step was cut off
 
-- Run transcribe and render in the background with nohup and poll the log (see SKILL.md). A cut-off foreground
-  command doesn't lose the work folder: just run the step again.
-- Speed: `--preset fast` or `--preset veryfast` for render (bigger file, slightly softer at the size cap).
-  Transcribe with `--model small` only if time matters more than accuracy, because it makes more Turkish
-  mistakes.
-- Videos over ~5 minutes: consider splitting; the sandbox limits how long a task may run.
+- Run transcribe and render in the background with nohup and poll the log (see SKILL.md).
+- A step that stopped carries on when run again: transcribe from `words.partial.json` (saved as it goes), a render
+  of a video over 3 minutes from its finished 1-minute parts. Where commands have a hard time limit, add
+  `--budget 240` (seconds): the step stops by itself in time, prints `NOT FINISHED`, and the same command continues.
+- Speed: sound over 3 minutes is already decoded in batches (about 5x real time on 4 cores). For render,
+  `--preset veryfast` (bigger file, slightly softer at the size cap). `--model small` needs Hugging Face, which
+  claude.ai's default network setting blocks, and makes more Turkish mistakes; use it only locally and only if
+  time matters more than accuracy.
+- `--preview` renders 10 seconds in a few seconds: use it to agree on a style before a long render.
+- More about long videos, sound files and chapters: `long-videos.md`.
 
 ## Transcription problems
 
@@ -53,6 +57,22 @@ with `--max-mb 0` for full quality. If a capped long video looks soft, suggest s
   the times. Delete invented lines in lines.txt; don't add lines that were not spoken.
 - "no speech found": the video has no voice, or no audio track. Tell the user.
 - Two languages in one video: transcribe with the main language; fix the other language's words by hand.
+
+## Style problems
+
+- Words look crowded or the text too big for the frame: `--size 0.9`, or a calmer style (`glass`, `classic`).
+- Foreign names in capitals come out the Turkish way (BİTCOİN) in `bold`, `beast`, `neon` and `impact`: write the
+  name in capitals in `lines.txt` (BITCOIN) if the user prefers that.
+- Key words are not coloured: only `bold`, `serif` and `impact` colour `*marked*` words; the marks must close
+  (`*42 bin*`), and words with asterisks inside (`s***`) are left as written.
+- The user's font lacks a letter (Turkish ğ, ş, ı): that word is drawn in Inter instead. Suggest a font with
+  Turkish letters if many words fall back.
+- Other scripts: the bundled fonts cover Latin (Turkish included), and Inter also Cyrillic and Greek. Arabic,
+  Hebrew, Hindi, Thai, Chinese, Japanese and Korean show as empty boxes. Ask the user for a font file that has the
+  script (Google's Noto Sans family has one for each, e.g. Noto Sans Arabic, Noto Sans JP) and pass `--font`; check
+  the first render's `check.png` closely, these scripts are untested here.
+- Translated captions don't light up word by word: translations show whole, because word order differs between
+  languages.
 
 ## Placement problems
 
@@ -72,5 +92,6 @@ with `--max-mb 0` for full quality. If a capped long video looks soft, suggest s
 - HDR phone videos (HLG/Dolby Vision) are tone-mapped to normal SDR colours. That is the safe choice for social
   apps, but colours can shift a little; the summary line says "HDR".
 - Rotated phone files are handled: the frame size shown is the upright one.
-- Variable frame rate is kept as it is; the sound is copied unchanged, so lip sync can't drift.
+- Variable frame rate is kept as it is in videos up to 3 minutes; longer ones, rendered in parts, come out at a
+  constant frame rate. Either way the sound is copied unchanged, so lip sync can't drift.
 - The output is H.264 MP4, which every app and editor accepts.

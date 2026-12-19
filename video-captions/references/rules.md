@@ -3,13 +3,18 @@
 Read this when the user asks why captions sit where they do, or wants a change the options don't cover.
 
 ## Contents
-1. Under the chin (default)
+1. Under the chin (default for short talking heads)
 2. Bottom placement
 3. Safe areas of the apps
 4. Subtitle norms used for the bottom placement and the SRT
 5. Look and motion
+6. Two languages at once
 
-## 1. Under the chin (default)
+Which placement `--mode auto` picks: the bottom for videos over 3 minutes, videos without a face in most frames and
+videos with two or more people in most frames; under the chin otherwise. The styles themselves are described in
+`styles.md`.
+
+## 1. Under the chin (default for short talking heads)
 
 The caption should read like part of the shot, close to the face where the viewer is already looking, without
 ever covering the mouth or chin. Every number below scales with the frame: they are for a 1080 px wide portrait
@@ -17,7 +22,7 @@ video.
 
 - The chin is tracked 10 times a second. MediaPipe's jaw line is used, with OpenCV YuNet's face box as a fallback.
   The jaw point sits slightly under the visible chin, which is the safe side.
-- The pill's base sits 16 px under the speaker's typical jaw line (the 75th percentile of the jaw while captions are
+- The pill's base (the caption's box, in the styles without a pill) sits 16 px under the speaker's typical jaw line (the 75th percentile of the jaw while captions are
   shown). On a 1080x1920 talking head that lands on the collar, around y 840-1000.
 - Each caption drops in 20 px steps where the jaw comes lower during it. The check runs from 0.5 s before to 0.5 s
   after the caption, so a nod just before a line doesn't touch it.
@@ -89,3 +94,25 @@ Glass (default):
 
 Classic: Inter Bold, white, black outline (~8% of the size) and a soft shadow; with karaoke the word being said is
 yellow. No box, so no blur behind.
+
+The other styles (`styles.md`):
+- Sizes, outlines, shadows and glows are shares of the text size, so a style looks the same at any resolution.
+  Rows are sized from the font's real ink (accented capitals, descenders), so Turkish capitals like İ, Ş, Ğ never
+  touch the box or the next row.
+- Entrances: pop (from 85-130% to full size with a slight overshoot, 0.16 s), bounce (a springier pop with a small
+  tilt that straightens, 0.34 s), fade (0.12 s), or none. The punchy styles' pieces replace each other with no blank
+  frame between them; a caption that nothing follows fades out in 0.1 s.
+- The word being said: grows a few percent (bold, beast, neon), takes the accent colour, sits on a chip that slides
+  from word to word in 0.1 s (box), or gets a highlighter stroke that sweeps under it in 0.12 s and turns the
+  letters dark (marker). The spacing between words leaves room for the growing word and the outline, so words never
+  touch.
+- Text without an outline (minimal, serif, neon) gets a soft dark halo right behind the letters, so it still reads
+  over a white shirt or a bright sky.
+
+## 6. Two languages at once
+
+`--bilingual LANG` (bottom placement): the original on top, the translation under it at 80% of the size in a pale
+yellow (#FFE7A3), the pair's bottom on the safe line. Each language keeps its own cue timing: the original follows
+its words, the translation shows whole over its sentence. This is the usual layout of bilingual subtitles on
+streaming services and language-learning channels: the line the viewer reads first on top, the second one smaller
+and calmer.

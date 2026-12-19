@@ -171,6 +171,7 @@ def measure(video_path, work, prefer="auto"):
     found = np.isfinite(arrays["chin"])
     multi = float(np.mean(np.array(count) >= 2))
     data = {"rate": RATE, "w": v.w, "h": v.h, "method": finder.name, "duration": v.duration,
+            "multi": round(multi, 3),
             **{k: [None if np.isnan(x) else round(float(x), 1) for x in val] for k, val in arrays.items()}}
     write_json(work / "chin.json", data)
     took = time.time() - started

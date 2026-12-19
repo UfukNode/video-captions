@@ -123,9 +123,11 @@ def _float(value, default=0.0):
 
 
 class Video:
-    """What the scripts need to know about a video, in display orientation (rotation and pixel aspect applied)."""
+    """What the scripts need to know about a video, in display orientation (rotation and pixel aspect applied).
+    With need_video=False a sound file (mp3, m4a, wav) is accepted too, as a 1920x1080 frame with no picture:
+    enough to transcribe it and write subtitles for a long video whose picture is too big to upload."""
 
-    def __init__(self, path):
+    def __init__(self, path, need_video=True):
         self.path = Path(path).resolve()
         if not self.path.is_file():
             fail(f"video not found: {self.path}")
@@ -138,8 +140,13 @@ class Video:
         v = next((s for s in streams if s.get("codec_type") == "video"
                   and not (s.get("disposition") or {}).get("attached_pic")), None)
         a = next((s for s in streams if s.get("codec_type") == "audio"), None)
+        self.has_video = v is not None
         if v is None:
-            fail(f"{self.path.name} has no video stream")
+            if need_video or a is None:
+                fail(f"{self.path.name} has no video stream" + ("" if a is None else
+                     " (it is a sound file: transcribe and srt work on it, render needs the video)"))
+            v = {"width": 1920, "height": 1080, "avg_frame_rate": "30/1", "r_frame_rate": "30/1",
+                 "start_time": a.get("start_time"), "codec_name": "none", "pix_fmt": "none"}
         fmt = data.get("format", {})
         self.coded_w, self.coded_h = int(v["width"]), int(v["height"])
         rot = 0
@@ -189,6 +196,9 @@ class Video:
         return self.w > self.h * 1.5
 
     def summary(self):
+        if not self.has_video:
+            return (f"{self.path.name}: sound only, {self.duration:.1f} s, audio {self.audio_codec}, "
+                    f"{self.size_mb:.1f} MB")
         kind = "portrait" if self.portrait else ("wide" if self.wide else "square-ish")
         extra = []
         if self.rotation:
@@ -247,3 +257,20 @@ def clock(t, sep="."):
 
 def short_clock(t):
     return f"{int(t // 60)}:{t % 60:04.1f}"
+
+
+def yt_clock(t):
+    """YouTube chapter time: 0:00, 12:34 or 1:02:03."""
+    s = max(0, int(t))
+    return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def parse_time(text):
+    """Seconds from '83', '83.5', '1:23', '01:23.5' or '1:02:03'."""
+    parts = str(text).strip().split(":")
+    if not parts or len(parts) > 3:
+        raise ValueError(f"not a time: {text!r}")
+    value = 0.0
+    for p in parts:
+        value = value * 60 + float(p)
+    return value

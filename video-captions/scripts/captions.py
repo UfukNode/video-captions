@@ -1,49 +1,78 @@
 #!/usr/bin/env python3
 """video-captions: transcribe a video and burn in captions just under the speaker's chin, or as rule-based
-subtitles at the bottom of the safe area.
+subtitles at the bottom of the safe area, in one of twelve styles.
 
   python3 scripts/captions.py setup      [--model large-v3-turbo] [--no-model]
-  python3 scripts/captions.py transcribe VIDEO [--lang tr] [--model large-v3-turbo] [--prompt "Names, terms"]
+  python3 scripts/captions.py scan       VIDEO                      what kind of video, which mode, how long
+  python3 scripts/captions.py styles     [VIDEO] [--lang tr]        sheet of all styles, numbered
+  python3 scripts/captions.py transcribe VIDEO [--lang tr] [--prompt "Names, terms"] [--budget SECONDS]
   python3 scripts/captions.py measure    VIDEO
-  python3 scripts/captions.py render     VIDEO [--mode chin|bottom] [--style glass|classic] [--karaoke auto|on|off]
-                                        [--lines FILE] [--translation LANG] [--size 1.0] [--shift PX]
-                                        [--safe post|ads] [--max-mb auto|N] [--suffix TEXT] [--preset medium]
-  python3 scripts/captions.py srt        VIDEO [--lines FILE] [--translation LANG]
+  python3 scripts/captions.py render     VIDEO [--mode auto|chin|bottom] [--style auto|NAME] [--color C]
+                                        [--karaoke auto|on|off] [--lines FILE] [--translation LANG]
+                                        [--bilingual LANG] [--size 1.0] [--shift PX] [--font FILE]
+                                        [--safe post|ads] [--max-mb auto|N] [--start T --end T | --preview]
+                                        [--suffix TEXT] [--preset auto] [--budget SECONDS]
+  python3 scripts/captions.py srt        VIDEO [--translation LANG]   SRT + VTT + transcript, no video
+  python3 scripts/captions.py mux        VIDEO                      subtitles as switchable tracks, no re-encode
+  python3 scripts/captions.py chapters   VIDEO --file DRAFT         check YouTube chapters and write them out
 
 Everything for one video lives in its work folder (--work, default /home/claude/captions-work/<name> in claude.ai,
-./captions-work/<name> elsewhere): words.json, transcript.txt, lines.txt (edit this), chin.json, plan.json,
-check.png. Finished files go to /mnt/user-data/outputs in claude.ai, else next to the video (--out-dir)."""
+./captions-work/<name> elsewhere): words.json, transcript.txt, lines.txt (edit this), lines_<lang>.txt
+(translations), chin.json, scan.json, plan.json, check.png. Finished files go to /mnt/user-data/outputs in
+claude.ai, else next to the video (--out-dir). VIDEO may be a sound file for transcribe, srt and chapters."""
 import argparse
+import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from common import Video, fail, in_claude_ai, out_dir, read_json, safe_stem, say, utf8_console, work_dir  # noqa: E402
+from common import (Video, fail, ffmpeg, in_claude_ai, out_dir, parse_time, read_json, safe_stem, say,  # noqa: E402
+                    utf8_console, work_dir, yt_clock)
+
+LONG = 180
+ISO3 = {"tr": "tur", "en": "eng", "de": "deu", "fr": "fra", "es": "spa", "it": "ita", "pt": "por", "ru": "rus",
+        "ar": "ara", "zh": "zho", "ja": "jpn", "ko": "kor", "nl": "nld", "pl": "pol", "uk": "ukr", "fa": "fas",
+        "hi": "hin", "az": "aze", "el": "ell", "sv": "swe", "ro": "ron", "id": "ind"}
+BILINGUAL_TEXT = "#FFE7A3"
 
 
-def _groups(args, work):
-    from text import align, read_lines, spread_translation
+def _words(work):
     words_file = work / "words.json"
     if not words_file.exists():
         fail(f"no transcript yet for this video ({words_file}); run: captions.py transcribe VIDEO")
-    words = read_json(words_file)["words"]
+    return read_json(words_file)
+
+
+def _source(work):
+    from text import align, read_lines
     src_lines = work / "lines.txt"
     if not src_lines.exists():
         fail(f"{src_lines} is missing; run transcribe again")
-    source = align(read_lines(src_lines), words)
-    if not args.translation:
-        if args.lines and Path(args.lines).resolve() != src_lines.resolve():
-            return align(read_lines(args.lines), words), None
-        return source, None
-    tfile = Path(args.lines) if args.lines else work / f"lines_{args.translation}.txt"
+    return align(read_lines(src_lines), _words(work)["words"])
+
+
+def _translated(work, source, lang, lines=None):
+    from text import read_lines, spread_translation
+    tfile = Path(lines) if lines else work / f"lines_{lang}.txt"
     if not tfile.exists():
         fail(f"translation file {tfile} not found: write one block per sentence block of lines.txt")
     try:
-        return spread_translation(source, read_lines(tfile)), args.translation
+        return spread_translation(source, read_lines(tfile))
     except ValueError as exc:
         fail(str(exc))
+
+
+def _groups(args, work):
+    from text import align, read_lines
+    source = _source(work)
+    if not args.translation:
+        if args.lines and Path(args.lines).resolve() != (work / "lines.txt").resolve():
+            return align(read_lines(args.lines), _words(work)["words"]), None
+        return source, None
+    return _translated(work, source, args.translation, args.lines), args.translation
 
 
 def cmd_setup(args):
@@ -51,10 +80,29 @@ def cmd_setup(args):
     sys.exit(0 if setup(args.model, args.no_model) else 1)
 
 
+def cmd_scan(args):
+    from scan import scan
+    scan(args.video, work_dir(args.video, args.work))
+
+
+def cmd_styles(args):
+    from preview import gallery
+    dest = out_dir(args.video or Path.cwd() / "x", args.out_dir) if (args.video or args.out_dir or in_claude_ai()) \
+        else Path.cwd()
+    if args.video:
+        video = Video(args.video)
+        work = work_dir(args.video, args.work)
+        lang = args.lang or (read_json(work / "words.json")["language"] if (work / "words.json").exists() else "tr")
+        gallery(dest / f"{safe_stem(video.path)}_styles.png", video, work, lang)
+    else:
+        gallery(dest / "caption-styles.png", lang=args.lang or "tr")
+
+
 def cmd_transcribe(args):
     from speech import transcribe
     work = work_dir(args.video, args.work)
-    transcribe(args.video, work, args.lang, args.model, args.prompt, args.device, args.max_chars, args.force_lines)
+    transcribe(args.video, work, args.lang, args.model, args.prompt, args.device, args.max_chars, args.force_lines,
+               args.budget)
 
 
 def cmd_measure(args):
@@ -64,12 +112,14 @@ def cmd_measure(args):
 
 def _write_srt(video, groups, lang, dest, work):
     from plan import Geometry
-    from text import build_cues, plain_text, read_lines, srt_text
+    from text import build_cues, plain_text, read_lines, srt_text, vtt_text
     cues = build_cues(groups, Geometry(video).cpl, float(video.fps))  # the same cues as the bottom placement
     stem = safe_stem(video.path)
-    srt = dest / (f"{stem}_subtitles_{lang}.srt" if lang else f"{stem}_subtitles.srt")
+    name = f"{stem}_subtitles_{lang}" if lang else f"{stem}_subtitles"
+    srt = dest / f"{name}.srt"
     srt.write_text(srt_text(cues), encoding="utf-8-sig", newline="")
-    say(f"wrote {srt.name} ({len(cues)} subtitles)")
+    (dest / f"{name}.vtt").write_text(vtt_text(cues), encoding="utf-8", newline="\n")
+    say(f"wrote {srt.name} and {name}.vtt ({len(cues)} subtitles)")
     if not lang:
         txt = dest / f"{stem}_transcript.txt"
         txt.write_text(plain_text(read_lines(work / "lines.txt")), encoding="utf-8")
@@ -78,14 +128,71 @@ def _write_srt(video, groups, lang, dest, work):
 
 
 def cmd_srt(args):
-    video = Video(args.video)
+    video = Video(args.video, need_video=False)
     work = work_dir(args.video, args.work)
     groups, lang = _groups(args, work)
     _write_srt(video, groups, lang, out_dir(args.video, args.out_dir), work)
 
 
+def _decide_mode(args, video, work):
+    """(mode, why, chin track). auto: bottom for long videos, videos without a face and videos with several
+    people most of the time; under the chin otherwise."""
+    if args.bilingual:
+        return "bottom", "bilingual", None
+    if args.mode == "bottom":
+        return "bottom", None, None
+    if args.mode == "auto" and video.duration > LONG:
+        say(f"the video is {video.duration / 60:.1f} minutes long: subtitles at the bottom (ask for chin to change)")
+        return "bottom", "long", None
+    chin_file = work / "chin.json"
+    if not chin_file.exists():
+        from face import measure
+        say("no chin track yet, measuring it now...")
+        measure(args.video, work)
+    track = read_json(chin_file)
+    if not any(x is not None for x in track["chin"]):
+        say("no face in this video: using the bottom placement instead")
+        return "bottom", "no face", None
+    multi = track.get("multi")
+    if args.mode == "auto" and multi is not None and multi > 0.5:
+        say(f"two or more people in {multi:.0%} of the video: subtitles at the bottom (ask for chin to change)")
+        return "bottom", "several people", None
+    return "chin", None, track
+
+
+def _style(args, why):
+    import styles
+    name = args.style
+    if name == "auto":
+        name = "classic" if why in ("long", "no face", "several people", "bilingual") else "glass"
+    if args.bilingual and name == "glass":
+        say("glass draws one pill, bilingual needs two lines: using classic")
+        name = "classic"
+    st = styles.get(name)
+    if args.color:
+        try:
+            st = st.with_color(args.color)
+        except ValueError as exc:
+            fail(str(exc))
+    if args.font:
+        if not Path(args.font).is_file():
+            fail(f"font file not found: {args.font}")
+        st = replace(st, font=str(Path(args.font).resolve()))
+    return st
+
+
+def _karaoke(choice, mode, lang, st):
+    if choice in ("on", "off"):
+        return choice == "on"
+    if lang or st.karaoke == "none":  # translated rows have no word timings
+        return False
+    if mode == "chin":
+        return True
+    return st.name not in ("glass", "classic", "subtitle", "serif", "label")
+
+
 def cmd_render(args):
-    from draw import Painter
+    from draw import Painter, Stack
     from encode import duration_of, encode
     from plan import Geometry, bottom_cards, chin_cards, place_under_chin
     from qa import check
@@ -94,57 +201,89 @@ def cmd_render(args):
     video = Video(args.video)
     say(video.summary())
     work = work_dir(args.video, args.work)
+    meta = _words(work)
+    src_lang = meta.get("language")
+    if args.bilingual:
+        args.translation = None
     groups, lang = _groups(args, work)
     if not groups:
         fail("the lines file has no captions")
-    geo = Geometry(video, args.style, args.size, args.shift, args.safe)
+    mode, why, track = _decide_mode(args, video, work)
+    st = _style(args, why)
+    shown_lang = lang or src_lang
+    geo = Geometry(video, st, args.size, args.shift, args.safe, lang=shown_lang, mode=mode)
     say(geo.describe())
-    karaoke = {"on": True, "off": False}.get(args.karaoke, args.mode == "chin" and not lang)
-    mode, note, track = args.mode, None, None
+    karaoke = _karaoke(args.karaoke, mode, lang, geo.st)
     if mode == "chin":
-        chin_file = work / "chin.json"
-        if not chin_file.exists():
-            from face import measure
-            say("no chin track yet, measuring it now...")
-            measure(args.video, work)
-        track = read_json(chin_file)
         cards = chin_cards(groups, geo, video.duration, karaoke)
         note = place_under_chin(cards, track, geo)
-        if note is None:
-            say("no face in this video: using the bottom placement instead")
-            mode = "bottom"
-    if mode == "bottom":
+    else:
         cards = bottom_cards(groups, geo, video.duration, float(video.fps), karaoke)
         note = f"bottom placement: cue bottoms at y {geo.safe_bottom + geo.shift} of {geo.H}"
+    painter = None
+    if args.bilingual:
+        tgroups = _translated(work, groups, args.bilingual)
+        st_tr = st if st.back else replace(st, text=BILINGUAL_TEXT)
+        geo_tr = Geometry(video, st_tr, args.size * 0.8, 0, args.safe, lang=args.bilingual, mode="bottom")
+        tcards = bottom_cards(tgroups, geo_tr, video.duration, float(video.fps), False)
+        slot = geo_tr.ph + geo_tr.pitch
+        t_top = geo.safe_bottom + geo.shift - slot
+        for c in tcards:
+            c["top"] = t_top
+        for c in cards:
+            c["top"] = t_top - round(0.3 * geo.fs) - c["box_h"]
+        painter = Stack([Painter(cards, geo), Painter(tcards, geo_tr)])
+        note = f"bilingual: {src_lang} on top, {args.bilingual} under it in a lighter colour, bottom at y " \
+               f"{geo.safe_bottom + geo.shift}"
     say(note)
     if not cards:
         fail("no captions fall inside the video's duration")
+    painter = painter or Painter(cards, geo)
+    start, end = 0.0, None
+    if args.preview:
+        start = max(0.0, cards[0]["in"] - 0.5)
+        end = start + 10.0
+    if args.start is not None or args.end is not None:
+        start = parse_time(args.start) if args.start is not None else 0.0
+        end = parse_time(args.end) if args.end is not None else video.duration
+    part = start > 0 or (end is not None and end < video.duration)
     max_mb = args.max_mb
     if max_mb == "auto":
         max_mb = 29.0 if in_claude_ai() else 0.0
     max_mb = float(max_mb)
     dest = out_dir(args.video, args.out_dir)
     suffix = args.suffix if args.suffix is not None else (
-        "_captioned" + ("_bottom" if mode == "bottom" and args.mode == "bottom" else "") + (f"_{lang}" if lang else ""))
+        "_captioned" + ("_bottom" if mode == "bottom" and args.mode == "bottom" else "") +
+        (f"_{lang}" if lang else "") + (f"_bilingual_{args.bilingual}" if args.bilingual else "") +
+        (f"_{st.name}" if args.style not in ("auto", "glass") else "") + ("_preview" if part else ""))
     out_path = dest / f"{safe_stem(video.path)}{suffix}.mp4"
-    painter = Painter(cards, geo)
-    write_json(work / "plan.json", {"mode": mode, "style": args.style, "lang": lang, "band": [painter.y0, painter.bh],
+    write_json(work / "plan.json", {"mode": mode, "style": st.name, "lang": lang, "band": [painter.y0, painter.bh],
                                     "cards": [{k: v for k, v in c.items() if k not in ("rows",)} |
                                               {"text": " / ".join(" ".join(r["words"]) for r in c["rows"])}
                                               for c in cards]})
-    say(f"{len(cards)} captions, band y {painter.y0}-{painter.y1}; rendering {out_path.name}...")
-    size = encode(video, painter, out_path, work, glass=args.style == "glass", max_mb=max_mb, preset=args.preset,
-                  crf=args.crf)
+    say(f"{len(cards)} captions, style {st.name}, band y {painter.y0}-{painter.y1}; rendering {out_path.name}...")
+    glass = st.back == "glass" and not args.bilingual
+    seconds = (end if end is not None else video.duration) - start
+    preset = args.preset if args.preset != "auto" else ("medium" if seconds <= LONG else "faster")
+    parts = not part and seconds > LONG
+    size = encode(video, painter, out_path, work, glass=glass, max_mb=max_mb, preset=preset, crf=args.crf,
+                  start=start, end=end, parts=parts, budget=args.budget)
     if max_mb and size > max_mb:
         say(f"{size:.1f} MB is over {max_mb:g} MB, encoding again a little smaller...")
-        size = encode(video, painter, out_path, work, glass=args.style == "glass", max_mb=max_mb * 0.85,
-                      preset=args.preset, crf=args.crf)
+        size = encode(video, painter, out_path, work, glass=glass, max_mb=max_mb * 0.85, preset=preset,
+                      crf=args.crf, start=start, end=end, parts=parts, budget=args.budget)
+    if part:
+        say(f"OUTPUT {out_path}")
+        say(f"preview of {start:.1f}-{end:.1f} s finished in {time.time() - started:.0f} s")
+        return
     got = duration_of(out_path)
     if abs(got - video.duration) > 0.25:
         say(f"WARNING: output lasts {got:.2f} s, the source {video.duration:.2f} s")
     _write_srt(video, groups, lang, dest, work)
+    if args.bilingual:
+        _write_srt(video, tgroups, args.bilingual, dest, work)
     report, problems = check(video, cards, track if mode == "chin" else None, geo, out_path, work / "check.png",
-                             cps_limit=17 if (lang or read_json(work / "words.json")["language"]) == "tr" else 20)
+                             cps_limit=17 if shown_lang == "tr" else 20)
     for line in report:
         say(line)
     for p in problems:
@@ -153,8 +292,84 @@ def cmd_render(args):
     say(f"finished in {time.time() - started:.0f} s" + ("" if not problems else f" with {len(problems)} problems"))
 
 
+def cmd_mux(args):
+    """The original and every translation as subtitle tracks the viewer can switch on and off (MP4 mov_text):
+    no re-encode, so it takes seconds and keeps the picture exactly as it was."""
+    from plan import Geometry
+    from text import build_cues, srt_text
+    video = Video(args.video)
+    work = work_dir(args.video, args.work)
+    source = _source(work)
+    src_lang = _words(work).get("language") or "und"
+    tracks = [(src_lang, source)]
+    for f in sorted(work.glob("lines_*.txt")):
+        lang = f.stem.split("_", 1)[1]
+        if lang != "auto":
+            tracks.append((lang, _translated(work, source, lang)))
+    cpl = Geometry(video).cpl
+    inputs, maps, meta = [], [], []
+    for i, (lang, groups) in enumerate(tracks):
+        srt = work / f"track_{lang}.srt"
+        srt.write_text(srt_text(build_cues(groups, cpl, float(video.fps))), encoding="utf-8", newline="")
+        inputs += ["-i", str(srt)]
+        maps += ["-map", f"{i + 1}:0"]
+        meta += [f"-metadata:s:s:{i}", f"language={ISO3.get(lang, 'und')}", f"-metadata:s:s:{i}", f"title={lang}"]
+    dest = out_dir(args.video, args.out_dir)
+    out = dest / f"{safe_stem(video.path)}_subtitled.mp4"
+    cmd = [ffmpeg(), "-v", "error", "-y", "-nostdin", "-i", str(video.path), *inputs, "-map", "0:v:0", "-map", "0:a?",
+           *maps, "-c", "copy", "-c:s", "mov_text", *meta, "-disposition:s:0", "default", "-movflags", "+faststart",
+           str(out)]
+    run = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if run.returncode:
+        fail(f"ffmpeg could not add the subtitle tracks: {run.stderr.strip()[-400:]}")
+    say(f"tracks: {', '.join(lang for lang, _ in tracks)} (switch them on in VLC, QuickTime, phone players)")
+    say(f"OUTPUT {out} ({out.stat().st_size / 1e6:.1f} MB)")
+
+
+def cmd_chapters(args):
+    """Checks a chapter list against YouTube's rules and writes <name>_chapters.txt: the first at 0:00, at least
+    three, in order, each at least 10 seconds long (the last one too), inside the video."""
+    video = Video(args.video, need_video=False)
+    draft = Path(args.file)
+    if not draft.exists():
+        fail(f"{draft} not found: write one chapter a row, 'M:SS Title'")
+    rows, problems = [], []
+    for raw in draft.read_text(encoding="utf-8-sig").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        head, _, title = line.partition(" ")
+        try:
+            t = parse_time(head.strip("[]()"))
+        except ValueError:
+            problems.append(f"no time at the start of: {line}")
+            continue
+        rows.append((t, title.strip(" -–—:")))
+    if rows and rows[0][0] != 0:
+        problems.append(f"the first chapter must start at 0:00 (it starts at {yt_clock(rows[0][0])})")
+    if len(rows) < 3:
+        problems.append(f"YouTube needs at least 3 chapters ({len(rows)} given)")
+    for (a, ta), (b, _) in zip(rows, rows[1:] + [(video.duration, None)]):
+        if b - a < 10:
+            problems.append(f"'{ta}' at {yt_clock(a)} lasts {b - a:.0f} s: chapters need 10 s at least")
+    for t, title in rows:
+        if t >= video.duration:
+            problems.append(f"'{title}' at {yt_clock(t)} is after the end ({yt_clock(video.duration)})")
+        if not title:
+            problems.append(f"{yt_clock(t)} has no title")
+    if problems:
+        for p in problems:
+            say(f"PROBLEM: {p}")
+        fail(f"{len(problems)} problems: fix the draft and run again")
+    out = out_dir(args.video, args.out_dir) / f"{safe_stem(video.path)}_chapters.txt"
+    out.write_text("\n".join(f"{yt_clock(t)} {title}" for t, title in rows) + "\n", encoding="utf-8")
+    say(f"{len(rows)} chapters ok (YouTube rules: 0:00 first, 3+, 10 s+ each)")
+    say(f"OUTPUT {out}")
+
+
 def main():
     utf8_console()
+    import styles
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -163,12 +378,21 @@ def main():
     p.add_argument("--no-model", action="store_true", help="skip the speech model check")
     p.set_defaults(func=cmd_setup)
 
+    p = sub.add_parser("styles", help="a numbered sheet of every caption style")
+    p.add_argument("video", nargs="?", help="draw them on this video (with its own words if transcribed)")
+    p.add_argument("--lang", help="language of the sample line (tr, en)")
+    p.add_argument("--work")
+    p.add_argument("--out-dir")
+    p.set_defaults(func=cmd_styles)
+
     def video_cmd(name, func, help_text):
         q = sub.add_parser(name, help=help_text)
         q.add_argument("video")
         q.add_argument("--work", help="work folder (default: captions-work/<video name>)")
         q.set_defaults(func=func)
         return q
+
+    video_cmd("scan", cmd_scan, "what kind of video it is, which placement and style suit it, how long it takes")
 
     p = video_cmd("transcribe", cmd_transcribe, "speech to timed words, transcript.txt and lines.txt")
     p.add_argument("--lang", help="language code (tr, en, ...); detected when left out")
@@ -177,29 +401,51 @@ def main():
     p.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"])
     p.add_argument("--max-chars", type=int, default=24, help="length of the automatic caption lines")
     p.add_argument("--force-lines", action="store_true", help="overwrite an existing lines.txt")
+    p.add_argument("--budget", type=float, default=0, help="stop at about this many seconds and save what is done; "
+                   "the same command carries on from there (default: no limit)")
 
     p = video_cmd("measure", cmd_measure, "track the speaker's chin (chin.json)")
     p.add_argument("--finder", default="auto", choices=["auto", "mediapipe", "yunet"])
 
     for name, func, text in (("render", cmd_render, "burn the captions in, write the SRT and the check sheet"),
-                             ("srt", cmd_srt, "write only the SRT and the plain transcript")):
+                             ("srt", cmd_srt, "write only the SRT, the VTT and the plain transcript")):
         p = video_cmd(name, func, text)
         p.add_argument("--lines", help="caption lines file (default: the work folder's lines.txt)")
         p.add_argument("--translation", metavar="LANG",
                        help="show a translation: lines_<LANG>.txt with one block per sentence of lines.txt")
         p.add_argument("--out-dir", help="where finished files go")
         if name == "render":
-            p.add_argument("--mode", default="chin", choices=["chin", "bottom"])
-            p.add_argument("--style", default="glass", choices=["glass", "classic"])
+            p.add_argument("--mode", default="auto", choices=["auto", "chin", "bottom"],
+                           help="auto: bottom for videos over 3 minutes, without a face or with several people")
+            p.add_argument("--style", default="auto", choices=["auto", *styles.ORDER],
+                           help="auto: glass under the chin, classic for the bottom cases of auto")
+            p.add_argument("--color", help="accent colour: " + ", ".join(styles.COLORS) + " or #RRGGBB")
+            p.add_argument("--font", help="a .ttf/.otf font file to use instead of the style's font")
             p.add_argument("--karaoke", default="auto", choices=["auto", "on", "off"])
+            p.add_argument("--bilingual", metavar="LANG",
+                           help="original and translation together at the bottom (lines_<LANG>.txt)")
             p.add_argument("--size", type=float, default=1.0, help="text size factor")
             p.add_argument("--shift", type=int, default=0, help="move the captions down (+) or up (-) by pixels")
             p.add_argument("--safe", default="post", choices=["post", "ads"],
                            help="portrait safe area: regular posts (bottom 21%% free) or ads (bottom 35%% free)")
             p.add_argument("--max-mb", default="auto", help="cap the file size (auto: 29 in claude.ai, else none)")
-            p.add_argument("--suffix", help="output name suffix (default _captioned[_bottom][_LANG])")
-            p.add_argument("--preset", default="medium", help="x264 preset: faster encodes with fast/veryfast")
+            p.add_argument("--start", help="render from this time (1:20 or 80)")
+            p.add_argument("--end", help="render up to this time")
+            p.add_argument("--preview", action="store_true", help="render 10 s from the first caption, quickly")
+            p.add_argument("--suffix", help="output name suffix (default _captioned[_bottom][_LANG][_STYLE])")
+            p.add_argument("--preset", default="auto",
+                           help="x264 preset (auto: medium, faster for videos over 3 minutes)")
             p.add_argument("--crf", type=int, default=18)
+            p.add_argument("--budget", type=float, default=0, help="videos over 3 minutes render in 1-minute "
+                           "parts: stop at about this many seconds, the same command carries on (default: no limit)")
+
+    p = video_cmd("mux", cmd_mux, "add the subtitles (and every translation) as switchable tracks, no re-encode")
+    p.add_argument("--out-dir")
+
+    p = video_cmd("chapters", cmd_chapters, "check a YouTube chapter list and write it out")
+    p.add_argument("--file", required=True, help="draft: one chapter a row, 'M:SS Title'")
+    p.add_argument("--out-dir")
+
     args = ap.parse_args()
     args.func(args)
 
