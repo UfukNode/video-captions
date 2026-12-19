@@ -43,6 +43,22 @@ carry the point. Ask which styles there are and Claude draws this sheet on your 
 number. Creator names only describe a look; this project has no connection to them. More in
 [styles.md](video-captions/references/styles.md).
 
+## Fonts
+
+![The eleven bundled fonts, each with a Turkish and an English sample](docs/fonts.png)
+
+The fonts ship with the skill, so the captions look the same in claude.ai and on a computer: eleven files from seven
+families in [assets/fonts](video-captions/assets/fonts).
+
+- **License.** All are under the SIL Open Font License 1.1: free to use in any video, commercial ones included, and
+  to ship with the skill. Each family's license text sits next to its files.
+- **Letters.** Every bundled font covers the Turkish letters (ç ğ ı İ ö ş ü, â î û), and Inter also covers Cyrillic
+  and Greek. A word with a character its style's font lacks is drawn in Inter (Instrument Serif has no ₺, for one).
+- **Your own font.** Attach a .ttf file and say "use this font" (`--font FILE`); it takes the place of the style's
+  font. Its license is yours to check.
+
+Sources and checksums: [NOTICE.md](video-captions/assets/NOTICE.md).
+
 ## Install
 
 ### claude.ai
@@ -149,7 +165,9 @@ Placement rules, safe areas and subtitle norms: [rules.md](video-captions/refere
 ## Limits
 
 - claude.ai takes 30 MB per uploaded file and may not let you download a bigger one. A 1080p export at about
-  3.5 Mbit/s fits roughly a minute.
+  3.5 Mbit/s fits roughly a minute. The captioned video is kept under 29 MB as well, so 1080p keeps its full size
+  up to about 100 seconds at 30 fps, or 50 at 60 fps; a longer video comes back at 720p or 540p. The scan says
+  which before rendering. For full quality, take the SRT into an editor or use Claude Code.
 - Chin captions are made for one main speaker facing the camera; with no face or several people the subtitles go to
   the bottom. Who speaks is not detected, but names can be added to the caption lines.
 - The fonts cover Latin scripts (Turkish included), Cyrillic and Greek. For Arabic, Hebrew, Hindi, Thai, Chinese,
