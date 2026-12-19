@@ -11,13 +11,26 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from common import cpu_count, find_tool, in_claude_ai, pip_install, say
+from common import cpu_count, find_tool, host, pip_install, say
 
 FW_PIN = "faster-whisper==1.2.1"
-NET_FIX = ("  Fix once (claude.ai): Settings > Capabilities > turn on 'Use the internet while making files'\n"
-           "  (on some accounts 'Allow network egress'). The default level, package managers only, is enough:\n"
-           "  it includes github.com and pypi.org. Team/Enterprise: an owner turns it on under Organization\n"
-           "  settings > Capabilities. Then start a new chat and attach the video again.")
+
+
+def net_fix():
+    """What the user can do about a blocked download, for the place the scripts run in."""
+    where = host()
+    if where == "chatgpt":
+        return ("  ChatGPT's sandbox reaches only package registries, not github.com or Hugging Face, so the speech\n"
+                "  model can't be downloaded there. Everything else works: `import` takes subtitles or a transcript\n"
+                "  the video already has (YouTube: 'Show transcript', copied with its times; SRT, VTT). For speech\n"
+                "  to text use this skill in claude.ai or Claude Code, or ChatGPT's own transcription of an attached\n"
+                "  sound file, which gives the text without times.")
+    if where == "claude.ai":
+        return ("  Fix once (claude.ai): Settings > Capabilities > turn on 'Use the internet while making files'\n"
+                "  (on some accounts 'Allow network egress'). The default level, package managers only, is enough:\n"
+                "  it includes github.com and pypi.org. Team/Enterprise: an owner turns it on under Organization\n"
+                "  settings > Capabilities. Then start a new chat and attach the video again.")
+    return "  Check the internet connection: setup needs pypi.org and github.com once."
 
 
 def _version(module):
@@ -105,7 +118,7 @@ def _net_hint(err):
     """The settings fix, when pip failed because the sandbox can't reach PyPI."""
     words = ("connection", "network", "resolve", "proxy", "403", "timed out", "unreachable")
     if any(w in err.lower() for w in words):
-        return "\n  The sandbox can't reach pypi.org: its internet access is off.\n" + NET_FIX
+        return "\n  The sandbox can't reach pypi.org: its internet access is off.\n" + net_fix()
     return ""
 
 
@@ -125,7 +138,7 @@ def _from_hugging_face(name, github_error=None):
     if not ok:
         if github_error:
             return False, (f"[BLOCKED] the speech model can't be downloaded. github.com: {github_error}; "
-                           f"huggingface.co: {detail}.\n" + NET_FIX)
+                           f"huggingface.co: {detail}.\n" + net_fix())
         return False, (f"[BLOCKED] the speech model {name} lives on Hugging Face, which this sandbox can't reach "
                        f"({detail}). Use the default model (leave out --model), which comes from github.com.")
     free = shutil.disk_usage(os.path.expanduser("~")).free / 1e9
@@ -166,8 +179,9 @@ def check_model(name):
 
 def setup(model="large-v3-turbo", skip_model=False):
     ready = True
+    where = host()
     say(f"[ok] python {sys.version.split()[0]} on {sys.platform}, {cpu_count()} cores"
-        + (" (claude.ai sandbox)" if in_claude_ai() else ""))
+        + {"claude.ai": " (claude.ai sandbox)", "chatgpt": " (ChatGPT sandbox, not tested there)"}.get(where, ""))
     ok, detail = check_ffmpeg()
     say(("[ok] " if ok else "[MISSING] ") + detail)
     ready &= ok
@@ -187,6 +201,9 @@ def setup(model="large-v3-turbo", skip_model=False):
     if ready and not skip_model:
         ok, line = check_model(model)
         say(line)
+        if not ok and where != "chatgpt":  # ChatGPT's advice above says it already
+            say("  Without the speech model everything but speech to text works: `import` reads existing subtitles "
+                "or a transcript with times.")
         ready &= ok
     say("READY" if ready else "NOT READY")
     return ready

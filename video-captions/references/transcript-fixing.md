@@ -12,6 +12,10 @@ spelled correctly and broken into readable phrases, without changing the speaker
 6. Breaking into caption rows
 7. Translations (lines_XX.txt)
 
+Imported subtitles (`import`, `fetch`) go through the same step. YouTube's automatic captions are lowercase and
+have no punctuation: their sentences are cut at pauses, so join or split the blocks of `lines.txt` where the
+sentences really end.
+
 ## 1. What not to change
 
 - Word order and wording. Captions are verbatim (clean verbatim: fillers out, everything else in). Don't summarise,

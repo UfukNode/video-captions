@@ -4,15 +4,17 @@ Read this when the user asks why captions sit where they do, or wants a change t
 
 ## Contents
 1. Under the chin (default for short talking heads)
-2. Bottom placement
-3. Safe areas of the apps
-4. Subtitle norms used for the bottom placement and the SRT
-5. Look and motion
-6. Two languages at once
+2. Bottom, top and middle placement
+3. Moving chosen stretches
+4. Safe areas of the apps
+5. Subtitle norms used for the bottom placement and the SRT
+6. Look and motion
+7. Two languages at once
 
 Which placement `--mode auto` picks: the bottom for videos over 3 minutes, videos without a face in most frames and
-videos with two or more people in most frames; under the chin otherwise. The styles themselves are described in
-`styles.md`.
+videos with two or more people in most frames; under the chin otherwise. The picture can say more than that: scan
+draws `scan.png`, frames from across the video with the bottom and top subtitle lines, so text already on screen is
+seen before the captions go there. The styles themselves are described in `styles.md`.
 
 ## 1. Under the chin (default for short talking heads)
 
@@ -36,7 +38,7 @@ video.
 - No face at all (screen recordings, B-roll): the whole video uses the bottom placement.
 - `--shift` changes the gap to the jaw (+ lower, - closer, never under 4 px).
 
-## 2. Bottom placement
+## 2. Bottom, top and middle placement
 
 For "en alta", "normal altyazı", "kurallara uygun": classic subtitles whose bottom edge stays on the safe line.
 - Portrait 9:16: cue bottom at 79% of the height (y 1517 of 1920), so the app's caption, name and buttons don't
@@ -45,7 +47,25 @@ For "en alta", "normal altyazı", "kurallara uygun": classic subtitles whose bot
 - Square/4:5: 10% above the bottom.
 - Two-row cues keep the bottom row on the same line as one-row cues and grow upward.
 
-## 3. Safe areas of the apps
+`--mode top` ("üste al"): the same subtitles hanging from the top safe line, growing downward: 10% from the top in
+portrait (14% with `--safe ads`, under the app's top bar), 7.5% in 16:9, 8% in square frames. This is where
+broadcast and streaming subtitles go when the bottom holds text that is part of the picture.
+
+`--mode middle` ("ortaya koy"): the short lines of the chin placement, one at a time, centred at mid-height. Made
+for videos without a face; over a face they cover it, and the render report counts the moments ("over the face").
+
+`--shift` moves any of them down (+) or up (-) by pixels; captions never leave the frame.
+
+## 3. Moving chosen stretches
+
+`--place 0:10-0:25=top,1:02-1:10=bottom` moves the captions whose middle falls in a stretch to the top, the middle
+or the bottom, and leaves the rest where the mode puts them; `1:02-end` runs to the end. Use it for a lower third, a
+title card, a chart with labels at the bottom, or a stretch where the speaker leans low. The captions keep their kind
+(short lines stay short lines, subtitles stay subtitles), and a caption that changes place starts afresh: a pill
+never slides across the frame. Under the chin, a moved caption is placed without the chin track, so the report
+checks it against the face box.
+
+## 4. Safe areas of the apps
 
 Areas of a 1080x1920 frame that the app's interface covers, so text there gets hidden:
 
@@ -59,21 +79,33 @@ The default keeps the bottom 21% (~400 px) and side margins clear, which is safe
 Sources: Meta's Reels/Stories safe-zone guidance (14% top / 35% bottom / 6% sides), the Shorts and TikTok ad
 templates, and creator safe-zone guides (2026).
 
-## 4. Subtitle norms used for the bottom placement and the SRT
+## 5. Subtitle norms used for the bottom placement and the SRT
 
 From Netflix's Timed Text Style Guide (general requirements and the Turkish guide):
-- At most 2 rows; keep one row unless the text needs more. 42 characters a row in 16:9. In a portrait or
-  square frame the row length follows the frame width: 32 characters at 52 px text in 1080 px. The SRT uses the
-  same cues as the bottom placement, so it fits the frame when an editor or app shows it.
-- On screen 5/6 s at least, 7 s at most; cues sit two frames apart.
+- At most 2 rows; keep one row unless the text needs more. A subtitle whose text fits in one row is one row, so a
+  short sentence never gets broken in two. `--rows 1` makes every subtitle one row (more subtitles, each shorter),
+  which some creators prefer on vertical video. Translated subtitles follow the same rules ("See you tomorrow."
+  is one row).
+- 42 characters a row in 16:9. In a portrait or square frame the row length follows the frame width: 32 characters
+  at 52 px text in 1080 px. `--cpl N` sets it by hand; a row too long for the safe width may use up to 90% of the
+  frame, and beyond that the text is made smaller until it fits. The SRT uses the same cues as the bottom
+  placement, so it fits the frame when an editor or app shows it.
+- A caption line too long for one subtitle is cut by the same rules as the automatic lines: at commas and pauses,
+  not after "ve" or "the", not between a number and its unit.
+- On screen 5/6 s at least, 7 s at most; cues sit two frames apart. A short phrase said quickly joins the
+  subtitle next to it when both fit as they are and no sentence is left half-shown ("Hazır mısın? / O zaman
+  başlayalım."); otherwise it appears up to 0.2 s early and the next subtitle up to 0.2 s late. One row of few
+  characters can still be too little for very fast speech: the srt step then says how many stay under 5/6 s, and
+  two rows or longer rows fix it.
 - Reading speed: Turkish adult programs up to 17 characters a second, English up to 20. Fast speech can exceed
-  it. The report lists such cues; verbatim captions can't slow the speaker down, so shorten only when asked.
+  it. The report counts such cues and names the fastest three; verbatim captions can't slow the speaker down, so
+  shorten only when asked.
 - Break rows after punctuation, before conjunctions, never between an article/adjective and its noun, a first name
   and a surname, or a verb and its auxiliary or negation. Avoid a single short word on a row.
 - Turkish style points: numbers 1-9 in words in running text, digits above 9; apostrophes on suffixed proper
   nouns; ellipsis as one character (…); no ellipsis or dash when a sentence continues into the next subtitle.
 
-## 5. Look and motion
+## 6. Look and motion
 
 Glass (default):
 - Capsule rgba(16,16,20,0.6), 1 px inner edge at 10% white, a faint highlight along the top.
@@ -109,7 +141,7 @@ The other styles (`styles.md`):
 - Text without an outline (minimal, serif, neon) gets a soft dark halo right behind the letters, so it still reads
   over a white shirt or a bright sky.
 
-## 6. Two languages at once
+## 7. Two languages at once
 
 `--bilingual LANG` (bottom placement): the original on top, the translation under it at 80% of the size in a pale
 yellow (#FFE7A3), the pair's bottom on the safe line. Each language keeps its own cue timing: the original follows

@@ -1,6 +1,6 @@
 ---
 name: video-captions
-description: "Burns captions into a video the user uploads, in twelve modern styles (frosted glass pill, classic yellow, big bold uppercase in the Hormozi look, MrBeast-like comic, word chip, highlighter, TikTok box, minimal, serif, neon, one-word impact, TV subtitle bar). It transcribes the speech (Turkish, English and more), fixes the transcript, and puts short karaoke captions just under the speaker's chin, never on the face; long videos, podcasts and screen recordings get rule-based subtitles at the bottom. Also writes SRT/VTT and the transcript, translates subtitles or shows two languages, and drafts YouTube chapters. Use it whenever a video or sound file comes with captions, subtitles, SRT, transcript, caption style, translate, chapters, altyazı, alt yazı, altyazı ekle/bas/koy, altyazı stili, transkript, deşifre, yazıya dök, videoya yazı, çene altı, en alta, İngilizce altyazı, Hormozi/MrBeast tarzı, even for just 'altyazı' with a video."
+description: "Burns captions into a video the user uploads, in twelve modern styles (frosted glass pill, classic yellow, Hormozi-style bold capitals, MrBeast-like comic, word chip, highlighter, TikTok box, minimal, serif, neon, one-word impact, TV subtitle bar): short karaoke lines under the speaker's chin, never on the face, or in the middle, or subtitles of one or two rows at the bottom or the top, moved where text is already on screen. Also makes transcripts from a video, a sound file, existing subtitles or a YouTube link: clean text, timed text, SRT and VTT, translations, YouTube chapters. Turkish, English and more. Use it whenever a video, sound file or video link comes with captions, subtitles, SRT, transcript, transcribe, what does he say, caption style, translate, chapters, altyazı, alt yazı, altyazı ekle/bas/koy, altyazı stili, transkript çıkar, deşifre, yazıya dök, ne diyor, videoya yazı, çene altı, en alta, üste al, tek satır, İngilizce altyazı, Hormozi/MrBeast tarzı, even for just 'altyazı' with a video."
 ---
 
 # Video captions
@@ -8,8 +8,10 @@ description: "Burns captions into a video the user uploads, in twelve modern sty
 Turns a talking video into a finished, captioned MP4. On a short talking-head clip the captions sit on the collar
 just under the speaker's chin, one short line at a time, with the words lighting up as they are spoken; they never
 cover the face. Long videos, podcasts and screen recordings get normal subtitles at the bottom, inside the apps'
-safe area. Twelve styles cover the looks people use on Reels, TikTok, Shorts and YouTube. It also writes an SRT and
-a WebVTT file, the plain transcript, translated subtitles and YouTube chapters. The sound is copied untouched.
+safe area, or at the top where the bottom is taken. Twelve styles cover the looks people use on Reels, TikTok,
+Shorts and YouTube. It also makes transcripts on their own (from a video, a sound file, subtitles that already exist
+or a link): clean text, the same with times, SRT and WebVTT, translations and YouTube chapters. The sound is copied
+untouched.
 
 The people using this are video creators, not programmers. Talk to them in their language, in plain words: what
 you are doing, how long it takes, what you guessed. Never show commands, flags or file paths unless they ask.
@@ -25,17 +27,21 @@ python3 $S setup                      # check/install tools, download the speech
 python3 $S styles [VIDEO]             # numbered sheet of the 12 styles (on the user's own video when given)
 python3 $S scan VIDEO                 # what kind of video, which placement and style, how long it will take
 python3 $S transcribe VIDEO [--lang tr] [--prompt "names, terms"]
+python3 $S import FILE [--video VIDEO]    # subtitles or a transcript with times that already exist, no speech model
+python3 $S fetch URL [--lang en]      # a link's own subtitles (imported), or its sound to transcribe
 python3 $S measure VIDEO              # track the chin (only for chin captions)
 python3 $S render VIDEO [options]     # burn in, write SRT + VTT + transcript, check the result
-python3 $S srt VIDEO [--translation en]   # only the subtitle files, no video (works on a sound file)
+python3 $S srt VIDEO [--translation en]   # only the subtitle files and the transcript, no video
 python3 $S mux VIDEO                  # subtitles as switchable tracks in the MP4, no re-encode
 python3 $S chapters VIDEO --file DRAFT    # check YouTube chapters and write them out
 ```
 
 Each video gets a work folder (claude.ai: `/home/claude/captions-work/<name>/`) with `transcript.txt`, `lines.txt`
-(the captions you edit), `lines_<lang>.txt` (translations), `words.json`, `chin.json`, `scan.json`, `plan.json` and
-`check.png`. Finished files go to `/mnt/user-data/outputs/` in claude.ai, or next to the video elsewhere:
-`<name>_captioned.mp4`, `<name>_subtitles.srt` and `.vtt`, `<name>_transcript.txt`.
+(the captions you edit), `lines_<lang>.txt` (translations), `words.json`, `chin.json`, `scan.json`, `scan.png`,
+`plan.json` and `check.png`. Finished files go to `/mnt/user-data/outputs/` in claude.ai, or next to the video
+elsewhere: `<name>_captioned.mp4`, `<name>_subtitles.srt` and `.vtt`, `<name>_transcript.txt` (paragraphs) and
+`<name>_transcript_timed.txt` (each paragraph with its time). VIDEO can also be a sound file, and for `srt` and
+`chapters` the subtitle or transcript file that was imported.
 
 Steps that take longer than a minute (setup the first time, transcribe, measure, render) run in the background, so
 a tool timeout can't kill them. Poll the log until a final line appears:
@@ -69,6 +75,13 @@ If a video is attached too, go straight on with the workflow below. When the use
 chat, check that the unzipped folder is still there; if the sandbox was reset, unzip the attachment again
 (`/mnt/user-data/uploads/`) and run setup again.
 
+## What the user wants
+
+- Captions on the video, the usual case (also just "altyazı" with a video): the workflow below.
+- Only the text ("transkript çıkar", "deşifre et", "yazıya dök", "ne diyor", "transcribe this"): "Transcripts".
+- Only subtitle files for an editor ("SRT ver", "Premiere'e atacağım"): steps 1-4, then `srt` instead of render.
+- A link instead of a file (YouTube, X, Instagram, ...): "Links".
+
 ## Workflow
 
 ### 1. Find the video and start setup
@@ -93,9 +106,19 @@ Run `setup` (in the background) right away. If its last line is `NOT READY`, rea
   limit, translations.
 - `sound-only` (an M4A/MP3/WAV): subtitle files and the transcript, no video. See `references/long-videos.md`.
 
+Then look at `scan.png` (open it as an image): frames from across the video, with the line bottom subtitles stand on
+(yellow) and the line top subtitles hang from (cyan). Where the captions go is yours to judge from it, and the
+user's to change at any time:
+- Text already on screen at the bottom (burned-in captions, a lower third, a ticker, a chart's labels), or something
+  that matters there (a product, hands showing something): subtitles at the top, for the whole video
+  (`--mode top`) or only for those stretches (`--place 0:12-0:31=top`).
+- No face, but the user wants the punchy short-line look (`bold`, `beast`, `impact` over B-roll or a screen
+  recording): `--mode middle`.
+- Captions already burned in where yours would go: see `references/troubleshooting.md`, "Placement problems".
+
 Tell the user in one sentence what you'll make and how long it takes, from scan's time line, e.g. "Altyazıları
-çenenin altına koyuyorum, yaklaşık 3 dakika sürer." If scan warns that the result must be made smaller to stay under
-the download limit, say so.
+çenenin altına koyuyorum, yaklaşık 3 dakika sürer." Say where you put the captions if you moved them, and why. If
+scan warns that the result must be made smaller to stay under the download limit, say so.
 
 ### 3. Transcribe
 
@@ -139,7 +162,12 @@ let them pick a number.
 | a style name, a number from the sheet, a look ("Hormozi tarzı", "neon", "minimal") | `--style NAME` (see styles.md) |
 | a colour ("kırmızı olsun", "make it green", "#FF3366") | `--color red` / `--color green` / `--color "#FF3366"` |
 | "at the bottom", "normal subtitles", "en alta koy", "alta al", "kurallara uygun" | `--mode bottom` |
+| "at the top", "üste al", "yukarıda olsun" | `--mode top` (subtitles hanging from the top safe line) |
+| "in the middle", "ortaya koy", "ekranın ortasında" | `--mode middle` (short lines at mid-height; over a face it covers the face, and the report says so) |
+| "move it up between 0:10 and 0:25", "şu kısımda yukarı al", "orada yazı var" | `--place 0:10-0:25=top` (also `=middle`, `=bottom`; several with commas; `1:02-end=top`) |
 | "under the chin" for a long or no-face video | `--mode chin` |
+| "one row", "tek satır olsun", "iki satır olmasın" | `--rows 1` (bottom/top and the SRT: every subtitle one row) |
+| "shorter/longer rows", "satırlar daha kısa/uzun" | `--cpl 32` / `--cpl 50` (characters a row; default from the frame, 42 in 16:9; a long row may make the text smaller to fit) |
 | "for an ad", "sponsored", "reklam için" (bottom) | add `--safe ads` (keeps the bottom 35% clear instead of 21%) |
 | "no word highlighting", "karaoke olmasın", "kelimeler yanmasın" | `--karaoke off` (`on` to force it) |
 | "bigger/smaller text", "daha büyük/küçük yazı" | `--size 1.15` / `--size 0.9` |
@@ -162,7 +190,11 @@ The render prints a report. Read it:
 - `jaw-to-caption gap ... on the face 0`: under the chin it must say 0. The minimum gap is normally 15-25 px.
 - `PROBLEM:` lines: fix them (usually a row too long: split it in `lines.txt`) and render again.
 - `placements: ... above/tight`: some lines had no room under the chin, e.g. close-ups. Mention it.
-- `fast cue` lines are information: speech sets the pace; shorten words only if the user asks.
+- `fast cues: ...` is information: speech sets the pace; shorten words only if the user asks.
+- `over the face: ...`: captions placed at the top, the middle or the bottom overlap the face (the chin track
+  measures it when there is one). Tell the user, or choose a place clear of the face.
+- `... subtitles stay on screen under 5/6 s` (from `srt`): the speech is too quick for one short row there. Say
+  so when the user asked for one row; two rows, or longer rows (`--cpl`), give each subtitle its time.
 
 Then look at `check.png` (open it as an image). It shows frames from the finished video at the tightest moments,
 cropped around the caption at half size. Check that no caption sits on the mouth or chin, the text is inside its
@@ -191,12 +223,53 @@ block's rows over that sentence's speech; translated rows show whole, without wo
 
 For "both Turkish and English" as two separate videos, render twice.
 
+## Transcripts
+
+When the user wants the text rather than captions on the video:
+
+1. The source: a video or sound file → `transcribe` (scan and measure aren't needed); subtitles they already have
+   (an SRT or VTT file, or YouTube's transcript pasted into the chat: save it as a .txt file) → `import FILE`;
+   a link → "Links" below.
+2. Fix the text as in step 4. On a long recording don't rewrite `lines.txt` top to bottom: fix the misheard names
+   and terms all through it, add the sentence ends that Whisper or automatic captions left out (a blank row ends a
+   sentence), and drop notes like "[Music]" that slipped through.
+3. `python3 $S srt VIDEO` (the video, the sound file, or the imported file) writes `<name>_transcript.txt` (in
+   paragraphs), `<name>_transcript_timed.txt` (each paragraph with its time, [1:23]) and the SRT and VTT.
+4. Deliver the files; if the text is short (a few hundred words), paste it into the reply too. Offer what usually
+   comes next: a summary, YouTube chapters (`references/long-videos.md`), a translation (write `lines_<lang>.txt`,
+   then `srt VIDEO --translation <lang>` writes the translated transcript and subtitles), or captions on the video.
+
+Who speaks is not detected. With several speakers, add names where the speaker changes if the user wants them.
+
+## Links (YouTube and others)
+
+`python3 $S fetch URL` gets the video's own subtitles (uploaded ones first, then the automatic ones in the video's
+language; `--lang tr` asks for another) and imports them; its last line, `SOURCE <file>`, is the VIDEO for the next
+commands. A video without subtitles gets its sound downloaded (`AUDIO <file>`): transcribe that. `--audio` takes the
+sound even when there are subtitles, for a better transcript than automatic captions.
+
+- Only for videos the user owns or may use (their own, with permission, under an open licence). Never download a
+  video to upload it somewhere again.
+- A chat's sandbox usually can't reach video sites: fetch then prints `[BLOCKED]` and what the user can do. Ask them
+  to attach the video or only its sound, or to open the video on YouTube, click "Show transcript" under the
+  description, select all of it, copy it and paste it into the chat. Save the paste as a .txt file and `import` it.
+  On a computer (Claude Code) links work directly.
+
+## Without the speech model
+
+If setup can't download the speech model (`[BLOCKED]`; ChatGPT's sandbox, for one, reaches only package registries),
+everything except speech to text still works: `import` subtitles or a transcript with times, then `srt`, `render`,
+translations and chapters as usual (imported subtitles light up whole, not word by word). Some chat apps transcribe
+an attached sound file themselves; that text has no times, so it makes a transcript but not subtitles. In ChatGPT,
+uploads are in `/mnt/data` and the finished files go next to them.
+
 ## Changes after delivery
 
 Don't transcribe again. The work folder keeps everything:
 - a word or line fix: edit `lines.txt`, render again.
-- another placement, style or colour: render again with the new options. Outputs with another style get its name
-  in the file name; pass `--suffix _v2` to keep a version when the user wants to compare.
+- another placement, style, colour or row count: render again with the new options (`--mode`, `--place`,
+  `--rows`). Outputs with another style get its name in the file name; pass `--suffix _v2` to keep a version when
+  the user wants to compare.
 - the sandbox was reset (files gone): start from step 1.
 
 ## When things go wrong

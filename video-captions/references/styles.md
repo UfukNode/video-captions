@@ -58,8 +58,9 @@ the chin and at the bottom. Fonts are bundled (OFL), so nothing is downloaded.
   of `bold`). For `glass`, `minimal`, `serif`, `impact` and `subtitle` it colours the text instead; for `label` the
   box (the text turns dark or white to stay readable). Names: yellow, green, red, orange, pink, purple, blue, cyan,
   white, black, gold, lime.
-- `--karaoke on|off`: word highlighting. Default: on under the chin; at the bottom, off for glass, classic, label,
-  serif and subtitle (subtitles read better whole), on for the others.
+- `--karaoke on|off`: word highlighting. Default: on under the chin and in the middle; at the bottom or the top, off
+  for glass, classic, label, serif and subtitle (subtitles read better whole), on for the others. Off for imported
+  subtitles that have one time per cue.
 - `--size 1.15`: bigger or smaller. `--font FILE.ttf`: the user's own font in place of the style's.
 - Key words: in `lines.txt`, put a word or phrase between asterisks, `*42 bin dolar*`, and `bold` shows it green,
   `serif` gold, `impact` yellow. Mark one or two per sentence at most, the words that carry the point (a number, a
@@ -77,5 +78,6 @@ write the name in capitals in `lines.txt`; capitals are kept as they are.
 `bold`, `beast`, `box`, `marker`, `neon`, `serif` and `impact` show a caption line in shorter pieces under the chin
 (see the last column above). The pieces are cut at pauses and commas, never after a word that leans on the next one
 ("ve", "bir", "the") or before one that leans back ("de", "mi", "gibi"), and each piece stays until the next one
-arrives, so there is no blank frame between them. At the bottom every style follows the subtitle rules instead (two
-rows at most), with its size capped so two rows fit.
+arrives, so there is no blank frame between them. `--mode middle` shows the same pieces at mid-height, for the
+punchy look on a video without a face (B-roll, a screen recording). At the bottom or the top every style follows the
+subtitle rules instead (two rows at most, or one with `--rows 1`), with its size capped so two rows fit.

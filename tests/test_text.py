@@ -1,6 +1,7 @@
 import re
 
-from text import align, build_cues, chunks, marks, recase, spread_translation, srt_text, unmark, vtt_text
+from text import (align, build_cues, chunks, marks, recase, spread_translation, srt_text, transcript_text, unmark,
+                  vtt_text)
 
 
 def test_marks_strips_key_word_stars():
@@ -105,3 +106,129 @@ def test_translation_needs_one_block_per_sentence():
         assert "one translated block per original sentence block" in str(exc)
     else:
         raise AssertionError("a translation with the wrong number of blocks was accepted")
+
+
+def _timed(sentences, step=0.4, pause=0.6, start=0.2):
+    asr, t = [], start
+    for lines in sentences:
+        for line in lines:
+            for w in line.split():
+                asr.append({"w": w, "s": round(t, 3), "e": round(t + 0.3, 3)})
+                t += step
+        t += pause
+    return align(sentences, asr)
+
+
+def test_a_short_sentence_is_one_row_and_one_row_can_be_asked_for():
+    groups = _timed([["Oyuncu sayısı azdır."],
+                     ["Bu oyunda herkes", "kendi takımını kurar", "ve rakibine karşı", "sırayla oynar."]])
+    two = build_cues(groups, 42, 30.0)
+    assert two[0]["rows"] == ["Oyuncu sayısı azdır."]  # fits in one row, so one row although two are allowed
+    assert any(len(c["rows"]) == 2 for c in two)
+    one = build_cues(groups, 42, 30.0, rows=1)
+    assert all(len(c["rows"]) == 1 and len(c["rows"][0]) <= 42 for c in one)
+    assert len(one) > len(two)
+    assert " ".join(w for c in one for w in c["words"]) == " ".join(w for c in two for w in c["words"])
+
+
+def test_a_short_translated_sentence_is_one_row_too():
+    groups = _timed([["Yarın görüşürüz."],
+                     ["Bu oyunda herkes", "kendi takımını kurar", "ve rakibine karşı", "sırayla oynar."]])
+    en = spread_translation(groups, [["See you tomorrow."],
+                                     ["In this game everyone", "builds their own team", "and plays in turn",
+                                      "against their rival."]])
+    two = build_cues(en, 42, 30.0)
+    assert two[0]["rows"] == ["See you tomorrow."]
+    assert any(len(c["rows"]) == 2 for c in two)
+    one = build_cues(en, 42, 30.0, rows=1)
+    assert all(len(c["rows"]) == 1 for c in one) and len(one) > len(two)
+
+
+def test_short_rows_cut_a_long_line_where_it_reads_well():
+    groups = _timed([["Kiralar 42 bin lira sınırını aştı ve geri inmedi."]])
+    cues = build_cues(groups, 16, 30.0, rows=1)
+    rows = [c["rows"][0] for c in cues]
+    assert all(len(r) <= 16 for r in rows), rows
+    assert "42 bin lira" in rows  # a number stays with its unit
+    assert not any(r.split()[-1] == "ve" for r in rows)  # no row ends on a word that leans forward
+    assert " ".join(rows) == "Kiralar 42 bin lira sınırını aştı ve geri inmedi."
+
+
+def _said(*runs):
+    """ASR words from (text, start, seconds per word) runs."""
+    asr = []
+    for text, t, step in runs:
+        for w in text.split():
+            asr.append({"w": w, "s": round(t, 3), "e": round(t + step * 0.85, 3)})
+            t += step
+    return asr
+
+
+def test_a_quick_short_cue_still_gets_five_sixths_of_a_second():
+    # "Hamuru açmak da" takes 0.6 s and the next phrase follows at once; with 32 characters a row the two can't
+    # share a cue, so the short one starts a little early and the next one comes a little late
+    asr = _said(("Bu tarif ilk bakışta zor görünüyor ama değil.", 0.0, 0.3), ("Hamuru açmak da", 2.85, 0.2),
+                ("çay demlemek kadar kolay hâle gelir.", 3.45, 0.35))
+    groups = align([["Bu tarif ilk bakışta", "zor görünüyor ama değil."],
+                    ["Hamuru açmak da", "çay demlemek kadar kolay hâle gelir."]], asr)
+    cues = build_cues(groups, 32, 30.0)
+    assert cues[1]["rows"] == ["Hamuru açmak da"]
+    for a, b in zip(cues, cues[1:]):
+        assert a["out"] - a["in"] >= 5 / 6 - 1e-6
+        assert b["in"] - a["out"] >= 2 / 30 - 1e-6
+    for c in cues:
+        assert c["s"][0] - 0.25 - 1e-6 <= c["in"] <= c["s"][0] + 0.2 + 1e-6  # still with its speech
+
+
+def test_a_quick_sentence_joins_its_neighbour():
+    asr = _said(("Evet.", 0.0, 0.3), ("Başlıyoruz şimdi.", 0.3, 0.3),
+                ("Bugün uzun bir konu var ve hepsini tek tek anlatacağım.", 1.5, 0.3))
+    groups = align([["Evet."], ["Başlıyoruz şimdi."], ["Bugün uzun bir konu var", "ve hepsini tek tek anlatacağım."]],
+                   asr)
+    cues = build_cues(groups, 32, 30.0)
+    assert cues[0]["rows"] == ["Evet. Başlıyoruz şimdi."]
+    assert all(a["out"] - a["in"] >= 5 / 6 - 1e-6 for a in cues[:-1])
+
+
+def test_a_quick_sentence_moves_into_the_rows_of_the_cue_before():
+    asr = _said(("Bu yemek için gerçekten iyi şeyler diyemem.", 0.0, 0.33), ("Çok tuzlu.", 2.38, 0.3),
+                ("Sosun kıvamı da ilk denemede bozuldu.", 2.95, 0.3))
+    groups = align([["Bu yemek için gerçekten", "iyi şeyler diyemem."], ["Çok tuzlu."],
+                    ["Sosun kıvamı da", "ilk denemede bozuldu."]], asr)
+    cues = build_cues(groups, 32, 30.0)
+    assert cues[0]["rows"] == ["Bu yemek için gerçekten", "iyi şeyler diyemem. Çok tuzlu."]
+    assert all(a["out"] - a["in"] >= 5 / 6 - 1e-6 for a in cues[:-1])
+
+
+def test_a_joined_cue_never_ends_inside_a_new_sentence():
+    # "pikniğe gidiyor mu?" is said quickly; joined with the next cue it would read
+    # "pikniğe gidiyor mu? Herkes hava durumunu", a sentence that starts at the end of one subtitle and goes on in
+    # the next
+    asr = _said(("Hafta sonu bütün aile birlikte", 0.0, 0.3), ("pikniğe gidiyor mu?", 1.5, 0.24),
+                ("Herkes hava durumunu dikkatle takip ediyor.", 2.22, 0.3))
+    groups = align([["Hafta sonu bütün aile birlikte", "pikniğe gidiyor mu?"],
+                    ["Herkes hava durumunu", "dikkatle takip ediyor."]], asr)
+    cues = build_cues(groups, 42, 30.0, rows=1)
+    for c in cues:
+        inside = [w for w in c["words"][:-1] if w.endswith((".", "?", "!"))]
+        assert not inside or c["words"][-1].endswith((".", "?", "!")), c["rows"]
+    assert all(a["out"] - a["in"] >= 5 / 6 - 1e-6 for a in cues[:-1])
+
+
+def test_transcript_in_paragraphs_with_times():
+    sentences = [[f"Cümle {i} burada bitiyor."] for i in range(1, 5)] + [["Uzun bir aradan sonra devam."]]
+    asr, t = [], 0.0
+    for k, lines in enumerate(sentences):
+        if k == 4:
+            t += 5.0  # a long pause starts a new paragraph
+        for w in lines[0].split():
+            asr.append({"w": w, "s": round(t, 3), "e": round(t + 0.3, 3)})
+            t += 0.4
+        t += 0.3
+    groups = align(sentences, asr)
+    plain = transcript_text(groups)
+    assert plain.split("\n\n")[0] == "Cümle 1 burada bitiyor. Cümle 2 burada bitiyor. Cümle 3 burada bitiyor. " \
+                                       "Cümle 4 burada bitiyor."
+    assert plain.count("\n\n") == 1
+    timed = transcript_text(groups, timed=True)
+    assert timed.startswith("[0:00] Cümle 1") and "\n\n[0:1" in timed

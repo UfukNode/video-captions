@@ -81,11 +81,29 @@ with `--max-mb 0` for full quality. If a capped long video looks soft, suggest s
 - Several people: the pill follows the largest face. For interviews with two people side by side, the bottom
   placement is usually better.
 - Pill too far from the chin: `--shift -10`. Too close: `--shift 20`.
-- Text over important on-screen graphics at the bottom: use the default chin placement, or `--shift` in bottom
-  mode (negative moves it up).
+- Text over important on-screen graphics at the bottom (a lower third, a chart's labels, a ticker): `--mode top`
+  for the whole video, or `--place 0:12-0:31=top` for the stretches where it shows (`scan.png` and `check.png` show
+  them). `--shift` in bottom mode (negative moves it up) is the small fix.
 - The video already has captions burned in (a downloaded reel, an export with CapCut captions): they can't be
-  removed here, and new captions in the same place collide with them. The check sheet shows it. Tell the user,
-  and offer the placement that stays clear of the old ones, or ask for the version without captions.
+  removed here, and new captions in the same place collide with them. The scan sheet shows it. Tell the user, and
+  offer the placement that stays clear of the old ones (often `--mode top`), or ask for the version without
+  captions.
+- `over the face` in the report: captions at the top, the middle or the bottom overlap the face in the counted
+  checks. On a talking head, the chin placement is the one that never does.
+
+## Links and imported subtitles
+
+- `fetch` prints `[BLOCKED]`: the sandbox can't reach the site. claude.ai's default network level allows package
+  registries and GitHub, not video sites; ChatGPT's sandbox only package registries. Ask for the file (or only the
+  sound of a long video), or for the transcript pasted from YouTube ("Show transcript" under the description, select
+  all, copy), and `import` it.
+- The site asks to sign in or to prove it is not a bot: sites do that to cloud servers. Same way out.
+- `import` says "no timed text found": the paste lost its times (some copies keep only the text). Ask for it again
+  with the times, or for the file. A text without times can still be tidied into a transcript by hand, but it can't
+  make subtitles.
+- Automatic captions come without punctuation or capitals: add the sentence ends in `lines.txt` (a blank row ends
+  a sentence) and fix the names, as for a Whisper transcript.
+- The guessed language is wrong (it guesses only Turkish and English): `import FILE --lang de --force-lines`.
 
 ## Picture problems
 

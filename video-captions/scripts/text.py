@@ -157,7 +157,7 @@ def _break_cost(left, right):
     if b in LEAN_PREV:
         cost += 8
     if (a[:1].isdigit() or a in NUMBERISH) and b in UNITS:
-        cost += 6
+        cost += 8
     return cost
 
 
@@ -349,13 +349,15 @@ def chunks(words, starts, ends, max_words, max_chars):
 
 # ---------------------------------------------------------------- subtitle cues (bottom placement, SRT)
 
-def wrap_two(words, cpl, prefer=(), only_prefer=False):
-    """Split a cue's words into one or two lines of at most cpl characters, as even as possible, preferring the
-    caption-line boundaries in `prefer` (with only_prefer, nowhere else) and never ending the top line with a
-    leaning word."""
+def wrap_rows(words, cpl, rows=2, prefer=(), only_prefer=False):
+    """A cue's words as one row of at most cpl characters when they fit, else (with rows=2) as two rows, as even
+    as possible, preferring the caption-line boundaries in `prefer` (with only_prefer, nowhere else) and never
+    ending the top row with a leaning word. None when they don't fit."""
     text = " ".join(words)
     if len(text) <= cpl:
         return [text]
+    if rows < 2:
+        return None
     best, best_score = None, None
     for k in range(1, len(words)):
         if only_prefer and k not in prefer:
@@ -385,15 +387,33 @@ def _bounds(parts):
     return bounds
 
 
-def _cue_rows(parts, cpl):
+def _cue_rows(parts, cpl, rows=2):
     words = [w for x in parts for w in x["words"]]
-    return wrap_two(words, cpl, _bounds(parts), only_prefer=len(parts) > 1)
+    return wrap_rows(words, cpl, rows, _bounds(parts), only_prefer=len(parts) > 1)
 
 
-def _cue_cost(parts, cpl, linger):
+def _fit_line(g, cpl, rows):
+    """A caption line too long for one cue, cut into pieces of at most cpl characters by the same rules as the
+    automatic lines (break_lines: at commas and pauses, not after "ve" or between a number and its unit); the cues
+    then join pieces again where they fit. A single word longer than a row stays whole."""
+    ws = g["words"]
+    if len(ws) < 2 or wrap_rows(ws, cpl, rows) is not None:
+        return [g]
+    items = [{"w": w, "s": s, "e": e} for w, s, e in zip(ws, g["s"], g["ends"])]
+    em = g.get("em") or [False] * len(ws)
+    out, i = [], 0
+    for piece in break_lines(items, cpl):
+        j = i + len(piece)
+        out.append({**g, "words": ws[i:j], "t": " ".join(ws[i:j]), "s": g["s"][i:j], "ends": g["ends"][i:j],
+                    "em": em[i:j]})
+        i = j
+    return out
+
+
+def _cue_cost(parts, cpl, linger, max_rows=2):
     """Cost of showing these caption lines as one cue, None if they don't fit: every cue costs 1, so fewer cues
     win, but a scrap that flashes by (under 1.2 s or 14 characters) costs more, and so do lopsided rows."""
-    rows = _cue_rows(parts, cpl)
+    rows = _cue_rows(parts, cpl, max_rows)
     if rows is None:
         return None
     cost = 1.0
@@ -406,23 +426,58 @@ def _cue_cost(parts, cpl, linger):
     return cost
 
 
-def build_cues(groups, cpl, fps, max_dur=7.0, min_dur=5 / 6, linger=0.5, lead=0.05):
+def _join(x, y, cpl, rows, max_dur):
+    """Cues x and y as one cue, when its rows still break only where caption lines end ("Bu yemek için gerçekten /
+    iyi şeyler diyemem. Çok tuzlu."), it lasts at most max_dur, and a sentence that starts in it also ends in it;
+    else None."""
+    if y["out"] - x["in"] > max_dur or (x["sent"][1] != y["sent"][0] and not y["closes"]):
+        return None
+    words, n = x["words"] + y["words"], len(x["words"])
+    bounds = set(x["bounds"]) | {n} | {n + b for b in y["bounds"]}
+    shown = wrap_rows(words, cpl, rows, bounds, only_prefer=True)
+    if shown is None:
+        return None
+    return {"rows": shown, "words": words, "s": x["s"] + y["s"], "ends": x["ends"] + y["ends"],
+            "em": x["em"] + y["em"], "in": x["in"], "out": y["out"], "sent": (x["sent"][0], y["sent"][1]),
+            "closes": y["closes"], "bounds": sorted(bounds)}
+
+
+def _join_scraps(cues, cpl, rows, max_dur, min_dur, gap):
+    """A cue that the next one would cut short of min_dur ("Çok tuzlu." said quickly between two sentences) joins
+    a neighbour when both fit in one cue as they are: the next cue, or first the previous one when it ends a
+    sentence. Within a sentence the cue plan has already tried this, so it matters across sentences."""
+    k = 0
+    while k + 1 < len(cues):
+        if cues[k + 1]["in"] - gap - cues[k]["in"] >= min_dur:
+            k += 1
+            continue
+        pairs = [(k, k + 1), (k - 1, k)]
+        if cues[k]["closes"]:
+            pairs.reverse()
+        for a, b in pairs:
+            joined = _join(cues[a], cues[b], cpl, rows, max_dur) if a >= 0 else None
+            if joined:
+                cues[a:b + 1] = [joined]
+                k = a
+                break
+        else:
+            k += 1
+    return cues
+
+
+def build_cues(groups, cpl, fps, rows=2, max_dur=7.0, min_dur=5 / 6, linger=0.5, lead=0.05, shift=0.2):
     """Subtitle cues from caption lines. A sentence's lines are shared out over cues (dynamic programming) so
-    each cue is at most two rows of cpl characters, broken only where a caption line ends (the lines are
-    phrases, so a row never splits one), lasts at most 7 s, and no scrap is left to flash by. At least 5/6 s
-    each; two frames apart."""
+    each cue is at most `rows` rows (2, or 1 for one-row subtitles) of cpl characters, broken only where a caption
+    line ends (the lines are phrases, so a row never splits one), lasts at most 7 s, and no scrap is left to flash
+    by. A cue whose text fits in one row is one row. Two frames apart, and at least 5/6 s each: a short cue the
+    next one follows at once joins a neighbour, or else starts up to `shift` seconds early (out of the pause after
+    the cue before) and the next one comes up to `shift` seconds late."""
     gap = 2.0 / fps
     cues = []
     by_sent = {}
     for g in groups:
-        if wrap_two(g["words"], cpl) is None:  # one caption line too long for two rows: halve it
-            half = max(1, len(g["words"]) // 2)
-            em = g.get("em") or [False] * len(g["words"])
-            for part in (slice(0, half), slice(half, None)):
-                by_sent.setdefault(g["sent"], []).append(
-                    {**g, "words": g["words"][part], "s": g["s"][part], "ends": g["ends"][part], "em": em[part]})
-            continue
-        by_sent.setdefault(g["sent"], []).append(g)
+        for piece in _fit_line(g, cpl, rows):  # a caption line too long for one cue is cut first
+            by_sent.setdefault(g["sent"], []).append(piece)
     for si in sorted(by_sent):
         sent = by_sent[si]
         best = [0.0] + [math.inf] * len(sent)
@@ -432,7 +487,7 @@ def build_cues(groups, cpl, fps, max_dur=7.0, min_dur=5 / 6, linger=0.5, lead=0.
                 parts = sent[i:j]
                 if j - i > 1 and parts[-1]["ends"][-1] - parts[0]["s"][0] > max_dur - linger:
                     break
-                cost = _cue_cost(parts, cpl, linger)
+                cost = _cue_cost(parts, cpl, linger, rows)
                 if cost is None:
                     cost = 50.0 if j - i == 1 else None  # a lone line always gets a cue
                 if cost is not None and best[i] + cost < best[j]:
@@ -441,22 +496,34 @@ def build_cues(groups, cpl, fps, max_dur=7.0, min_dur=5 / 6, linger=0.5, lead=0.
         while j > 0:
             chosen.append(sent[back[j]:j])
             j = back[j]
-        cues.extend(chosen[::-1])
+        chosen.reverse()
+        cues.extend((si, parts, n == len(chosen) - 1) for n, parts in enumerate(chosen))
     out = []
-    for parts in cues:
+    for si, parts, closes in cues:
         words = [w for x in parts for w in x["words"]]
-        rows = _cue_rows(parts, cpl) or wrap_two(words, cpl) or [" ".join(words)]
+        shown = _cue_rows(parts, cpl, rows) or wrap_rows(words, cpl, rows) or [" ".join(words)]
         starts = [s for x in parts for s in x["s"]]
         ends = [e for x in parts for e in x["ends"]]
         em = [f for x in parts for f in (x.get("em") or [False] * len(x["words"]))]
-        out.append({"rows": rows, "words": words, "s": starts, "ends": ends, "em": em,
-                    "in": max(0.0, starts[0] - lead), "out": ends[-1] + linger})
+        out.append({"rows": shown, "words": words, "s": starts, "ends": ends, "em": em,
+                    "in": max(0.0, starts[0] - lead), "out": ends[-1] + linger, "sent": (si, si),
+                    "closes": closes, "bounds": sorted(_bounds(parts))})
+    out = _join_scraps(out, cpl, rows, max_dur, min_dur, gap)
     for k, c in enumerate(out):
-        nxt = out[k + 1]["in"] if k + 1 < len(out) else None
-        if nxt is not None:
-            c["out"] = min(c["out"], nxt - gap)
-        if c["out"] - c["in"] < min_dur:
-            c["out"] = c["in"] + min_dur if nxt is None else min(c["in"] + min_dur, max(c["out"], nxt - gap))
+        nxt = out[k + 1] if k + 1 < len(out) else None
+        c["out"] = min(max(c["out"], c["in"] + min_dur), nxt["in"] - gap if nxt else math.inf)
+        short = min_dur - (c["out"] - c["in"])
+        if short > 1e-6 and k:
+            prev = out[k - 1]
+            early = min(short, shift, prev["out"] - max(prev["ends"][-1] + 0.1, prev["in"] + min_dur))
+            if early > 0:
+                prev["out"] -= early
+                c["in"] -= early
+                short -= early
+        if short > 1e-6 and nxt:
+            late = min(short, shift)
+            nxt["in"] += late
+            c["out"] += late
         c["out"] = max(c["out"], c["in"] + 0.2)
     return out
 
@@ -479,11 +546,41 @@ def vtt_text(cues):
     return "\n".join(blocks)
 
 
-def plain_text(sentences):
-    """The transcript as paragraphs of whole sentences."""
+def sentences_of(groups):
+    """[(start, end, text)], one per sentence of aligned caption lines (original or translated)."""
     out = []
-    for lines in sentences:
-        sent = " ".join(unmark(line) for line in lines)
-        sent = re.sub(r"\s+([,.;:!?…])", r"\1", sent)
-        out.append(sent)
-    return "\n".join(out) + "\n"
+    for g in groups:
+        if not g["words"]:
+            continue
+        if not out or out[-1][3] != g["sent"]:
+            out.append([g["s"][0], g["ends"][-1], [], g["sent"]])
+        out[-1][1] = max(out[-1][1], g["ends"][-1])
+        out[-1][2].extend(g["words"])
+    return [(s, e, re.sub(r"\s+([,.;:!?…])", r"\1", " ".join(ws))) for s, e, ws, _ in out]
+
+
+def paragraphs(sentences, pause=1.2, most=6, chars=700):
+    """Sentences gathered into paragraphs for reading: a new paragraph at a pause of `pause` s once the current one
+    has three sentences, at a pause of 3 s in any case, and at `most` sentences or about `chars` characters."""
+    paras = []
+    for s, e, text in sentences:
+        if paras:
+            p = paras[-1]
+            gap, n = s - p["end"], len(p["texts"])
+            size = sum(len(x) + 1 for x in p["texts"])
+            if not ((gap >= pause and n >= 3) or gap >= 3.0 or n >= most or size + len(text) > chars):
+                p["texts"].append(text)
+                p["end"] = max(p["end"], e)
+                continue
+        paras.append({"start": s, "end": e, "texts": [text]})
+    return paras
+
+
+def transcript_text(groups, timed=False):
+    """The transcript as paragraphs of whole sentences; with timed=True each paragraph starts with its time
+    ([1:23], [1:02:03])."""
+    from common import yt_clock
+    paras = paragraphs(sentences_of(groups))
+    if timed:
+        return "\n\n".join(f"[{yt_clock(p['start'])}] {' '.join(p['texts'])}" for p in paras) + "\n"
+    return "\n\n".join(" ".join(p["texts"]) for p in paras) + "\n"

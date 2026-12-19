@@ -1,14 +1,13 @@
-"""Checks a finished render: the gap between every shown caption and the jaw, the rules of the bottom cues, the
-safe area, and a sheet of frames from the output at the tightest moments, cropped around the caption at half size
-(small thumbnails hide 15-20 px problems)."""
+"""Checks a finished render: the gap between every shown caption and the jaw, captions moved onto the face, the rules
+of the subtitle cues, the safe area, and a sheet of frames from the output at the tightest moments, cropped around
+the caption at half size (small thumbnails hide 15-20 px problems)."""
 import subprocess
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from common import FONTS, ffmpeg, short_clock
-from plan import chin_gaps
-
+from plan import chin_gaps, face_hits
 
 
 def _grab(path, t, w, h):
@@ -37,10 +36,19 @@ def check(video, cards, track, geo, out_path, sheet_path, cps_limit=17):
                 worst.append((t, gap))
             if len(worst) == 4:
                 break
+    hits = face_hits(cards, track, geo) if track else []
+    if hits:
+        on = {id(c) for _, c in hits}
+        report.append(f"over the face: {len(on)} captions placed at the top, middle or bottom overlap the face "
+                      f"({len(hits)} checks); say so, or choose a place clear of it")
+        for t, _ in hits:
+            if len(worst) < 6 and all(abs(t - w[0]) > 1.0 for w in worst):
+                worst.append((t, "face"))
+    fast = []
     for c in cards:
         if c["cx"] - c["box_w"] / 2 < 0 or c["cx"] + c["box_w"] / 2 > geo.W:
             problems.append(f"{short_clock(c['in'])} caption wider than the frame: {' / '.join(r['words'][0] for r in c['rows'])}")
-        if c.get("place") == "bottom" or len(c["rows"]) > 1:
+        if c.get("kind") == "cue":
             for r in c["rows"]:
                 n = len(" ".join(r["words"]))
                 if n > geo.cpl:
@@ -48,10 +56,13 @@ def check(video, cards, track, geo, out_path, sheet_path, cps_limit=17):
             chars = sum(len(" ".join(r["words"])) for r in c["rows"])
             dur = c["out"] - c["in"]
             if dur > 0 and chars / dur > cps_limit + 0.5:
-                report.append(f"fast cue {short_clock(c['in'])}: {chars / dur:.0f} characters/s over {dur:.1f} s "
-                              f"(guide {cps_limit}); speech sets the pace, shorten the words only if asked")
+                fast.append((chars / dur, c["in"]))
             if dur > 7.05:
                 problems.append(f"{short_clock(c['in'])} cue {dur:.1f} s long (max 7)")
+    if fast:
+        top = ", ".join(f"{cps:.0f} at {short_clock(t)}" for cps, t in sorted(fast, reverse=True)[:3])
+        report.append(f"fast cues: {len(fast)} above the reading-speed guide of {cps_limit} characters/s (fastest {top}); "
+                      f"speech sets the pace, shorten the words only if asked")
     places = {}
     for c in cards:
         places[c.get("place", "?")] = places.get(c.get("place", "?"), 0) + 1
@@ -65,7 +76,7 @@ def check(video, cards, track, geo, out_path, sheet_path, cps_limit=17):
             t = shown[idx][0]
             if all(abs(t - p[0]) > 1.5 for p in picks) and len(picks) < 8:
                 picks.append((t, None))
-    picks.sort()
+    picks.sort(key=lambda x: x[0])
     tile_w = min(960, video.w // 2)
     font = ImageFont.truetype(str(FONTS / "Inter-SemiBold.ttf"), 22)
     tiles = []
@@ -81,7 +92,8 @@ def check(video, cards, track, geo, out_path, sheet_path, cps_limit=17):
         scale = tile_w / video.w
         crop = crop.resize((tile_w, max(1, int(span * scale))), Image.LANCZOS)
         d = ImageDraw.Draw(crop)
-        label = short_clock(t) + (f"  gap {gap:.0f} px" if gap is not None else "")
+        label = short_clock(t) + ("  over the face" if gap == "face" else f"  gap {gap:.0f} px" if gap is not None
+                                  else "")
         d.rectangle([0, 0, d.textlength(label, font=font) + 16, 32], fill=(0, 0, 0))
         d.text((8, 4), label, font=font, fill=(255, 220, 0) if gap is not None else (255, 255, 255))
         tiles.append(crop)

@@ -1,15 +1,20 @@
 # video-captions
 
-A skill for Claude that captions videos. Attach a video in claude.ai, write "add captions", and you get it back with
-the captions burned in, plus an SRT file and the transcript. Twelve styles cover the caption looks common on Reels,
-TikTok, Shorts and YouTube: name one, give its number, or leave it to Claude.
+A skill for Claude that captions videos and writes transcripts. Attach a video in claude.ai, write "add captions",
+and you get it back with the captions burned in, plus an SRT file and the transcript. Twelve styles cover the caption
+looks common on Reels, TikTok, Shorts and YouTube: name one, give its number, or leave it to Claude.
 
 ![Four of the twelve styles, each word lighting up as it is said](docs/demo.webp)
 
 - **Short talking-head clips**: one short line at a time just under the speaker's chin, each word lighting up as
   it is said. The line follows the chin and never covers the face.
-- **Long videos, podcasts, screen recordings**: normal subtitles at the bottom, inside the apps' safe area. A scan
-  of the video picks the placement; you can ask for the other one.
+- **Long videos, podcasts, screen recordings**: normal subtitles at the bottom, inside the apps' safe area, one or
+  two rows. A scan of the video picks the placement, and Claude looks at frames from it: where text is already on
+  screen at the bottom, the subtitles go to the top, for the whole video or only those seconds. Any placement can be
+  asked for: under the chin, middle, bottom, top, or "move them up between 0:10 and 0:25".
+- **Transcripts**: only the text, if that's what you want: in paragraphs, with times, as SRT and VTT, translated.
+  From a video, a sound file, subtitles you already have, or a YouTube link (its own subtitles, no speech model
+  needed).
 - **Translations**: burned in, both languages at once, an SRT per language, or subtitle tracks the viewer switches
   on and off.
 - **Sound files**: from an M4A or MP3 alone it writes the SRT, the WebVTT file, the transcript and YouTube
@@ -95,6 +100,11 @@ Attach a video (claude.ai takes files up to 30 MB) and say what you want, in any
 | "Hormozi style", "neon", "style 7" | that style |
 | "make it green", "bigger text", "a bit lower" | the same video again with that change |
 | "put them at the bottom", "normal subtitles" | subtitles at the bottom: two rows at most, inside the safe area |
+| "one row only", "shorter rows" | every subtitle in one row; or fewer characters a row |
+| "put them at the top", "in the middle" | subtitles from the top of the safe area; or short lines at mid-height |
+| "there's text on screen from 0:10 to 0:25, move them up" | those seconds at the top, the rest where it was |
+| "transcript of this video", "what does he say" | the transcript in paragraphs and with times, plus SRT and VTT |
+| a YouTube link | its own subtitles turned into the transcript and SRT (where the sandbox can reach YouTube) |
 | "no word highlighting" | whole lines, nothing lighting up |
 | "show me first" | a 10-second preview, ready in seconds |
 | "English subtitles" | the captions translated, burned in, with an English SRT |
@@ -104,8 +114,42 @@ Attach a video (claude.ai takes files up to 30 MB) and say what you want, in any
 | "it's Arkham, not Arkam" | the fix, rendered again; nothing is transcribed twice |
 
 The files: `<name>_captioned.mp4` (the style, placement or language is added to the name when it isn't the
-default), `<name>_subtitles.srt` and `.vtt`, `<name>_transcript.txt`, and on request `<name>_chapters.txt` and
-`<name>_subtitled.mp4` (the video with switchable subtitle tracks).
+default), `<name>_subtitles.srt` and `.vtt`, `<name>_transcript.txt` (paragraphs) and `<name>_transcript_timed.txt`
+(each paragraph with its time), and on request `<name>_chapters.txt` and `<name>_subtitled.mp4` (the video with
+switchable subtitle tracks).
+
+## Subtitle rows
+
+A subtitle at the bottom (or the top) has two rows at most, and a sentence that fits in one row stays in one row:
+"Oyuncu sayısı azdır." is never broken in two. Ask for "one row" and every subtitle is one row; the sentences are
+then shared out over more, shorter subtitles. The row length follows the frame (42 characters in 16:9, about 32 in
+a portrait frame) and can be set ("rows of 30 characters"). Translated subtitles follow the same rules. The SRT
+does too, so it fits the frame when your editor shows it.
+
+## Transcripts and links
+
+Ask for the transcript and you get the text without a video render: `<name>_transcript.txt` in paragraphs,
+`<name>_transcript_timed.txt` with the time of each paragraph, the SRT and the VTT, and on request a translation of
+each.
+
+- **From a file**: a video or a sound file, transcribed by the speech model and corrected by Claude (names, terms,
+  numbers, punctuation).
+- **From subtitles you already have**: an SRT or VTT file, YouTube's json3 captions, or YouTube's transcript copied
+  from the video page (under the description: "Show transcript", select all, copy, paste into the chat). They are
+  imported as they are, with their times, so nothing needs to be transcribed.
+- **From a link**: Claude gets the video's own subtitles with [yt-dlp](https://github.com/yt-dlp/yt-dlp) (the
+  uploaded ones first, then the automatic ones), or its sound when it has none. claude.ai's sandbox usually can't
+  reach video sites, so in a chat this works only where the network setting allows it; with Claude Code on a
+  computer it works directly. Otherwise paste the transcript as above. Use it for videos you own or may use.
+
+## ChatGPT
+
+ChatGPT takes skills in the same format (upload the zip under its skills settings). This has not been tested there.
+What is known about its sandbox: it installs packages from PyPI but can't reach GitHub or Hugging Face, so the speech
+model can't be downloaded and setup reports that. Everything else works without it: imported subtitles and pasted
+YouTube transcripts become transcripts, SRT and VTT files, translations, chapters, and burned-in subtitles. For speech
+to text, use claude.ai or Claude Code, or ChatGPT's own transcription of an attached sound file, which gives the text
+without times.
 
 ## Long videos and sound files
 
@@ -142,7 +186,8 @@ renders more slowly.
 ## How it works
 
 1. **Scan.** Reads the file and looks for faces in 12 to 40 frames: chin or bottom, the style, how long the work
-   will take and whether the result fits in 30 MB.
+   will take and whether the result fits in 30 MB. It also draws a sheet of frames with the subtitle lines on it,
+   which Claude looks at for text already on screen.
 2. **Speech to words.** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) runs Whisper large-v3-turbo on
    the CPU (int8) with word timestamps. Up to 3 minutes the sound is read in 30-second windows, one after the
    other; longer sound is cut at pauses and decoded in batches of eight pieces. Words Whisper stretched over a
@@ -173,13 +218,15 @@ Placement rules, safe areas and subtitle norms: [rules.md](video-captions/refere
 - The fonts cover Latin scripts (Turkish included), Cyrillic and Greek. For Arabic, Hebrew, Hindi, Thai, Chinese,
   Japanese or Korean, attach a font that has the script (for example from the Noto family). Those scripts, and
   languages written without spaces, are untested.
-- Translated captions show as whole lines; they don't light up word by word.
+- Translated captions show as whole lines; they don't light up word by word. So do imported subtitles that have one
+  time per cue.
+- Links need a sandbox that can reach the site; claude.ai's default network setting doesn't reach video sites.
 
 ## FAQ
 
 **Does my video go anywhere?** The skill sends it nowhere: it is processed in the chat's sandbox in claude.ai, or on
-your computer with Claude Code. The only downloads are Python packages from PyPI and the speech model from this
-repository. No API keys, no paid services.
+your computer with Claude Code. The only downloads are Python packages from PyPI, the speech model from this
+repository and, when you give a link, that video's subtitles or sound. No API keys, no paid services.
 
 **Why is the speech model in this repository?** With its default network setting, claude.ai's sandbox reaches
 github.com and the package registries but not Hugging Face, where Whisper models usually come from. So
@@ -206,7 +253,10 @@ python3 video-captions/scripts/captions.py scan VIDEO
 python3 video-captions/scripts/captions.py transcribe VIDEO --lang tr --prompt "Bitcoin, Arkham"
 python3 video-captions/scripts/captions.py measure VIDEO
 python3 video-captions/scripts/captions.py render VIDEO --style bold --color green
+python3 video-captions/scripts/captions.py render VIDEO --mode bottom --rows 1 --place 0:10-0:25=top
 python3 video-captions/scripts/captions.py srt VIDEO --translation en
+python3 video-captions/scripts/captions.py import subtitles.srt --video VIDEO
+python3 video-captions/scripts/captions.py fetch "https://www.youtube.com/watch?v=..."
 python3 video-captions/scripts/captions.py mux VIDEO
 python3 video-captions/scripts/captions.py chapters VIDEO --file draft.txt
 python3 video-captions/scripts/captions.py styles VIDEO
@@ -222,8 +272,8 @@ pip install numpy pillow opencv-python-headless pytest   # and ffmpeg on the PAT
 pytest tests -q
 ```
 
-The tests cover the text rules, the styles on four frame sizes, timing, and every command end to end on generated
-videos. They use a made-up transcript, so they need neither the speech model nor faster-whisper. GitHub Actions runs
+The tests cover the text rules, the styles on four frame sizes, timing, reading subtitle and transcript files, and
+every command end to end on generated videos (fetch on a link served from the test itself). They use a made-up transcript, so they need neither the speech model nor faster-whisper. GitHub Actions runs
 them on every push. `python docs/make_images.py` redraws the README images.
 
 ```

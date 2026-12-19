@@ -10,7 +10,9 @@ and what else to offer.
 - Subtitles at the bottom, `classic` (white, black outline), no word highlighting: two rows at most, 42 characters a
   row in 16:9 (fewer in portrait), 5/6 s to 7 s each, two frames apart. `subtitle` (dark bar) is the other usual
   choice. Any style can be asked for.
-- The SRT and a WebVTT file with the same cues, and the plain transcript.
+- The SRT and a WebVTT file with the same cues, and the transcript in paragraphs, plain and with times.
+- One row per subtitle on request (`--rows 1`), or another row length (`--cpl`); the top of the frame where the
+  bottom holds text that is part of the picture (`--mode top`, or `--place` for some stretches).
 - If the user asks for chin captions on a long video anyway, `--mode chin` gives them.
 
 ## The 30 MB limit in claude.ai
@@ -66,6 +68,14 @@ YouTube makes chapters from a list of times in the description: the first at 0:0
 3. `python3 $S chapters VIDEO --file draft.txt` checks the rules and writes `<name>_chapters.txt`. Fix what it
    reports and run it again.
 4. Give the user the list to paste into the YouTube description.
+
+## A transcript, or a video on YouTube
+
+- The transcript files come with every render and every `srt`: `<name>_transcript.txt` in paragraphs and
+  `<name>_transcript_timed.txt` with each paragraph's time, ready for a blog post, show notes or a summary.
+- A video already on YouTube: its own subtitles are the light route (`fetch URL`, or the transcript the user pastes
+  from "Show transcript", then `import`). They need no speech model and no upload. Automatic captions have no
+  punctuation, so fix the sentence ends in `lines.txt` before writing the files. See SKILL.md, "Links".
 
 ## Translations on a long video
 

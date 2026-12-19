@@ -1,5 +1,6 @@
 """Shared pieces of the video-captions scripts: finding tools, reading a video's properties, the work folder and
-the output folder. Works in the claude.ai sandbox (/mnt/user-data), in Cowork and in Claude Code."""
+the output folder. Works in the claude.ai sandbox (/mnt/user-data), in Cowork and in Claude Code, and is written to
+work in ChatGPT's sandbox (/mnt/data) too."""
 import contextlib
 import json
 import os
@@ -17,6 +18,7 @@ MODELS = SKILL / "assets" / "models"
 CLAUDE_AI_UPLOADS = Path("/mnt/user-data/uploads")
 CLAUDE_AI_OUT = Path("/mnt/user-data/outputs")
 CLAUDE_AI_HOME = Path("/home/claude")
+CHATGPT_DATA = Path("/mnt/data")
 MP4_AUDIO = {"aac", "mp3", "alac", "ac3", "eac3"}  # copied as they are; anything else becomes AAC
 
 
@@ -39,6 +41,18 @@ def utf8_console():
 
 def in_claude_ai():
     return CLAUDE_AI_OUT.parent.is_dir()
+
+
+def host():
+    """Where the scripts run, for advice in messages: claude.ai, chatgpt (a sandbox with /mnt/data, ChatGPT's file
+    folder) or local. VIDEO_CAPTIONS_HOST overrides the guess."""
+    if os.environ.get("VIDEO_CAPTIONS_HOST"):
+        return os.environ["VIDEO_CAPTIONS_HOST"]
+    if in_claude_ai():
+        return "claude.ai"
+    if CHATGPT_DATA.is_dir() and sys.platform.startswith("linux"):
+        return "chatgpt"
+    return "local"
 
 
 def find_tool(name):
@@ -219,13 +233,29 @@ def safe_stem(path):
     return stem or "video"
 
 
+def _writable(folder):
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        return os.access(folder, os.W_OK)
+    except OSError:
+        return False
+
+
+def work_root():
+    """The folder that holds every video's work folder: /home/claude/captions-work in claude.ai, else
+    ./captions-work, or the home or temp folder when the current one is read-only."""
+    import tempfile
+    if CLAUDE_AI_HOME.is_dir() and os.access(CLAUDE_AI_HOME, os.W_OK):
+        return CLAUDE_AI_HOME / "captions-work"
+    for base in (Path.cwd(), Path.home(), Path(tempfile.gettempdir())):
+        if _writable(base / "captions-work"):
+            return base / "captions-work"
+    return Path.cwd() / "captions-work"
+
+
 def work_dir(video, override=None):
     """Per-video scratch folder: transcript, lines, chin track, plan, QA sheet."""
-    if override:
-        folder = Path(override)
-    else:
-        home = CLAUDE_AI_HOME if CLAUDE_AI_HOME.is_dir() and os.access(CLAUDE_AI_HOME, os.W_OK) else Path.cwd()
-        folder = home / "captions-work" / safe_stem(video)
+    folder = Path(override) if override else work_root() / safe_stem(video)
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 

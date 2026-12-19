@@ -183,6 +183,23 @@ def unstretch(words):
     return fixed
 
 
+def save_transcript(work, words, segs, meta, max_chars=24, force_lines=False):
+    """words.json, transcript.txt (one sentence a row with its start time), lines.auto.txt, and lines.txt unless
+    one is there already (force_lines replaces it): the files every later command reads. Returns (sentences, how
+    lines.txt was handled)."""
+    write_json(work / "words.json", {**meta, "words": words, "segments": segs})
+    (work / "transcript.txt").write_text(
+        "\n".join(f"[{short_clock(s[0]['s'])}] {' '.join(w['w'] for w in s)}" for s in split_sentences(words)) + "\n",
+        encoding="utf-8")
+    sentences = auto_lines(words, max_chars)
+    write_lines(work / "lines.auto.txt", sentences)
+    lines = work / "lines.txt"
+    if force_lines or not lines.exists():
+        write_lines(lines, sentences)
+        return sentences, "written"
+    return sentences, "kept (it already existed; the fresh automatic version is lines.auto.txt)"
+
+
 class OutOfTime(Exception):
     """The time budget ran out; what was transcribed is saved in words.partial.json."""
 
@@ -287,20 +304,10 @@ def transcribe(video_path, work, lang=None, model_name="large-v3-turbo", prompt=
     stretched = unstretch(words)
     if stretched:
         say(f"{stretched} words were timed over a pause; shortened to their usual length")
-    write_json(work / "words.json", {"video": str(v.path), "language": lang, "model": model_name,
-                                      "backend": backend, "duration": v.duration, "words": words, "segments": segs})
+    meta = {"video": str(v.path), "language": lang, "model": model_name, "backend": backend, "duration": v.duration}
+    sentences, made = save_transcript(work, words, segs, meta, max_chars, force_lines)
     partial.unlink(missing_ok=True)
-    (work / "transcript.txt").write_text(  # one sentence a row, with its start time
-        "\n".join(f"[{short_clock(s[0]['s'])}] {' '.join(w['w'] for w in s)}" for s in split_sentences(words)) + "\n",
-        encoding="utf-8")
-    sentences = auto_lines(words, max_chars)
-    write_lines(work / "lines.auto.txt", sentences)
     lines = work / "lines.txt"
-    if force_lines or not lines.exists():
-        write_lines(lines, sentences)
-        made = "written"
-    else:
-        made = "kept (it already existed; the fresh automatic version is lines.auto.txt)"
     carried = f", carrying on after {short_clock(offset)}" if resumed else ""
     say(f"done in {took:.0f} s ({(total - offset) / max(took, 1e-6):.1f}x real time{carried}): {len(words)} words, "
         f"{len(sentences)} sentences")

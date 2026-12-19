@@ -6,10 +6,14 @@ steps where the jaw comes lower during it (checked from MARGIN_T before to MARGI
 still until the next lines want at least HOLD px less, and rises only as far as the lines of the next UP_MIN
 seconds allow, so the pill moves a few calm times instead of following every nod. If a caption can't fit under the
 chin inside the safe area, it goes above the head, or at the bottom of the safe area as a last resort (reported).
-Bottom placement: rule-based subtitle cues (two rows at most) whose bottom edge stays on the safe line.
---shift moves a bottom cue down (+) or up (-); under the chin it widens (+) or narrows (-) the gap to the jaw
-instead, never below 4 px, so "a little higher" can't put the text on the face."""
+Bottom and top placement: rule-based subtitle cues (two rows at most, or one) whose bottom edge stays on the safe
+line, or whose top edge stays on the top safe line. Middle: the short lines of the chin placement at a fixed height,
+centred on the frame's middle. --place moves the captions of chosen stretches to the top, the middle or the bottom
+(on-screen text at the bottom, a lower third). --shift moves the captions down (+) or up (-); under the chin it
+widens (+) or narrows (-) the gap to the jaw instead, never below 4 px, so "a little higher" can't put the text on
+the face."""
 import math
+import re
 from dataclasses import replace
 
 import numpy as np
@@ -23,12 +27,29 @@ MARGIN_T, UP_MIN = 0.5, 3.0
 INK_REF = {"upper": "ÂĞİÖÜÇŞ0", "lower": "bdfhklâğöügjpqyşç", "keep": "ÂĞİÖÜbdfhklÇŞgjpqyşç"}
 
 
+PLACES = ("top", "middle", "bottom", "chin")
+
+
+def safe_area(w, h, safe="post"):
+    """(top, bottom, widest) of the area the apps leave free in a w x h frame: y of the top and bottom safe lines and
+    the widest a caption may be."""
+    if h > w * 1.2:  # portrait: Reels/TikTok/Shorts cover the bottom 21 % of a post, 35 % of an ad
+        low = 0.35 if safe == "ads" else 0.21
+        return round(h * (0.14 if safe == "ads" else 0.10)), round(h * (1 - low)), round(0.76 * w)
+    if w > h * 1.5:  # wide: the title-safe area
+        return round(h * 0.075), round(h * (1 - 0.075)), round(0.70 * w)
+    return round(h * 0.08), round(h * (1 - 0.10)), round(0.80 * w)
+
+
 class Geometry:
     """Sizes and fonts of one style in one frame. Rows are centred on top + ph/2 (+ pitch per extra row); the
     baseline sits `baseline` px under a row's centre. Glass and classic keep the original pill-sized rows; the other
-    styles size their rows from the font's real ink (accented capitals, descenders), outline and box padding."""
+    styles size their rows from the font's real ink (accented capitals, descenders), outline and box padding.
+    cpl sets the characters per row of subtitle cues; a longer row than the safe width holds may use up to 90 % of the
+    frame, and `fits` says whether it does at this size."""
 
-    def __init__(self, video, style="glass", size=1.0, shift=0, safe="post", lang=None, mode="chin", font=None):
+    def __init__(self, video, style="glass", size=1.0, shift=0, safe="post", lang=None, mode="chin", font=None,
+                 cpl=None):
         st = style if isinstance(style, styles.Style) else styles.get(style)
         if font:
             st = replace(st, font=font, fallback=st.fallback)
@@ -37,7 +58,7 @@ class Geometry:
         self.W, self.H = W, H
         self.portrait, self.wide = video.portrait, video.wide
         fk = min(W, H) / 1080
-        grow = st.size if mode == "chin" else min(st.size, st.bottom_size)
+        grow = st.size if mode in ("chin", "middle") else min(st.size, st.bottom_size)
         self.fs = max(16, round(52 * fk * grow * size))
         k = self.fs / 52
         self.k = k
@@ -92,23 +113,21 @@ class Geometry:
         self.step = max(4, round(20 * fk))
         self.hold = round(60 * fk)
         self.shift = int(shift)
-        if video.portrait:
-            low = 0.35 if safe == "ads" else 0.21  # bottom share the apps cover (Reels/TikTok/Shorts)
-            self.safe_bottom = round(H * (1 - low))
-            self.safe_top = round(H * (0.14 if safe == "ads" else 0.10))
-            self.max_w = round(0.76 * W)
-        elif video.wide:
-            self.safe_bottom = round(H * (1 - 0.075))
-            self.safe_top = round(H * 0.075)
-            self.max_w = round(0.70 * W)
-        else:
-            self.safe_bottom = round(H * (1 - 0.10))
-            self.safe_top = round(H * 0.08)
-            self.max_w = round(0.80 * W)
+        self.safe_top, self.safe_bottom, self.max_w = safe_area(W, H, safe)
         self.max_text = self.max_w - 2 * self.pad
         sample = self.display("bir iki üç dört beş altı yedi sekiz dokuz on")
         avg = self.width(sample) / 44
-        self.cpl = max(12, min(42, int(self.max_text / avg)))  # characters per row for bottom cues
+        self.fits = True
+        if cpl:  # asked for: a longer row may widen the caption up to 90 % of the frame
+            self.cpl = int(cpl)
+            need = math.ceil(avg * self.cpl) + 2 * self.pad
+            if need > self.max_w:
+                self.max_w = min(round(0.9 * W), need)
+                self.max_text = self.max_w - 2 * self.pad
+                self.fits = need <= self.max_w
+            self.room = self.max_text / (avg * self.cpl)  # size factor at which the rows fit
+        else:
+            self.cpl = max(12, min(42, int(self.max_text / avg)))  # characters per row of subtitle cues
         self.chin_chars = max(10, min(26, self.cpl))  # target length of one short chin line
 
     def display(self, text):
@@ -186,7 +205,7 @@ def chin_cards(groups, geo, duration, karaoke=True):
         if g["s"][0] >= duration - 0.05:
             continue
         r = geo.row(g["words"], g["s"], g.get("em"))
-        cards.append({"rows": [r], "s": list(g["s"]), "ends": list(g["ends"]), "sent": g["sent"],
+        cards.append({"rows": [r], "s": list(g["s"]), "ends": list(g["ends"]), "sent": g["sent"], "kind": "line",
                       "box_w": r["w"] + 2 * geo.pad, "box_h": geo.ph, "karaoke": karaoke,
                       "in": max(0.0, g["s"][0] - LEAD)})
     for k, c in enumerate(cards):
@@ -201,30 +220,95 @@ def chin_cards(groups, geo, duration, karaoke=True):
     return _finish(cards)
 
 
-def bottom_cards(groups, geo, duration, fps, karaoke=False):
-    """Rule-based subtitle cues: two rows at most, `cpl` characters a row, 5/6 s to 7 s, two frames apart."""
+def bottom_cards(groups, geo, duration, fps, karaoke=False, rows=2, where="bottom"):
+    """Rule-based subtitle cues: `rows` rows at most (a cue that fits in one row is one row), `cpl` characters a
+    row, 5/6 s to 7 s, two frames apart; on the bottom safe line, or the top one."""
     cards = []
-    for cue in build_cues(groups, geo.cpl, fps):
+    for cue in build_cues(groups, geo.cpl, fps, rows):
         if cue["in"] >= duration - 0.05:
             continue
-        rows, n = [], 0
+        shown, n = [], 0
         em = cue.get("em") or [False] * len(cue["s"])
         for text in cue["rows"]:
             ws = [geo.display(w) for w in text.split()]
-            rows.append(geo.row(ws, cue["s"][n:n + len(ws)], em[n:n + len(ws)]))
+            shown.append(geo.row(ws, cue["s"][n:n + len(ws)], em[n:n + len(ws)]))
             n += len(ws)
-        box_w = max(r["w"] for r in rows) + 2 * geo.pad
-        cards.append({"rows": rows, "s": cue["s"], "ends": cue["ends"], "box_w": box_w,
-                      "box_h": geo.ph + (len(rows) - 1) * geo.pitch, "karaoke": karaoke,
+        box_w = max(r["w"] for r in shown) + 2 * geo.pad
+        cards.append({"rows": shown, "s": cue["s"], "ends": cue["ends"], "box_w": box_w, "kind": "cue",
+                      "box_h": geo.ph + (len(shown) - 1) * geo.pitch, "karaoke": karaoke,
                       "in": cue["in"], "out": min(duration, cue["out"])})
     for k, c in enumerate(cards):
         nxt = cards[k + 1] if k + 1 < len(cards) else None
         c["joined"] = nxt is not None and nxt["in"] - c["out"] <= 0.1
     for c in cards:
-        c["cx"] = geo.W / 2
-        c["top"] = geo.safe_bottom - c["box_h"] + geo.shift
-        c["place"] = "bottom"
+        put(c, geo, where)
     return _finish(cards)
+
+
+def put(c, geo, where, shift=None):
+    """Place one caption at the bottom safe line (its bottom edge), the top safe line (its top edge) or centred on
+    the frame's middle, moved by --shift (+ down), and always inside the frame."""
+    shift = geo.shift if shift is None else shift
+    if where == "top":
+        top = geo.safe_top + shift
+    elif where == "middle":
+        top = round(geo.H / 2 - c["box_h"] / 2) + shift
+    else:
+        top = geo.safe_bottom - c["box_h"] + shift
+    c["cx"] = geo.W / 2
+    c["top"] = int(max(0, min(geo.H - c["box_h"], top)))
+    c["place"] = where
+
+
+def place_fixed(cards, geo, where):
+    for c in cards:
+        put(c, geo, where)
+    return f"{where} placement: captions centred on y {round(geo.H / 2) + geo.shift}" if where == "middle" else \
+        f"{where} placement: cue {'tops' if where == 'top' else 'bottoms'} at y " \
+        f"{(geo.safe_top if where == 'top' else geo.safe_bottom) + geo.shift} of {geo.H}"
+
+
+def parse_places(text):
+    """'0:10-0:25=top, 1:02-end=bottom' as [(10.0, 25.0, 'top'), (62.0, inf, 'bottom')]. Raises ValueError."""
+    from common import parse_time
+    out = []
+    for item in re.split(r"[,;\n]+", text or ""):
+        item = re.sub(r"\s+", "", item).lower().replace("–", "-").replace("—", "-")
+        if not item:
+            continue
+        m = re.fullmatch(r"([\d:.]+)-([\d:.]*|end|son)=?([a-z]+)", item)
+        if not m or m.group(3) not in PLACES:
+            raise ValueError(f"not a placement: {item!r} (write START-END=top|middle|bottom, e.g. 0:10-0:25=top)")
+        start = parse_time(m.group(1))
+        end = math.inf if m.group(2) in ("end", "son", "") else parse_time(m.group(2))
+        if end <= start:
+            raise ValueError(f"{item!r} ends before it starts")
+        out.append((start, end, m.group(3)))
+    return out
+
+
+def apply_places(cards, places, geo, mode):
+    """Moves the captions whose middle falls in a chosen stretch to that place. Captions keep their kind (short lines
+    stay lines, subtitle cues stay cues); `chin` is only the chin placement's own place. A caption that changes place
+    starts a new run, so a pill never slides across the frame. Returns a note."""
+    if mode != "chin" and any(where == "chin" for _, _, where in places):
+        raise ValueError("chin can only be chosen in the chin placement: render with --mode chin and send the "
+                         "other stretches to the bottom or the top with --place")
+    moved = {}
+    for c in cards:
+        mid = (c["in"] + c["out"]) / 2
+        for a, b, where in places:
+            if a <= mid < b:
+                if where == "chin":
+                    break
+                put(c, geo, where, shift=0)
+                moved[where] = moved.get(where, 0) + 1
+                break
+    for c, nxt in zip(cards, cards[1:]):
+        if nxt["place"] != c["place"]:
+            c["joined"] = False
+    _finish(cards)
+    return ", ".join(f"{n} to the {w}" for w, n in moved.items()) or "no caption in the chosen stretches"
 
 
 def _finish(cards):
@@ -324,6 +408,23 @@ def place_under_chin(cards, track, geo):
     if moved:
         note += f"; {moved} captions had no room under the chin (placed above the head or at the safe bottom)"
     return note
+
+
+def face_hits(cards, track, geo):
+    """Chin-track samples where a caption that is not under the chin (moved to the top, the middle or the bottom)
+    overlaps the face box (forehead to jaw), as [(time, caption)]."""
+    chin, top, x0, x1 = _track_arrays(track)
+    rate = track["rate"]
+    out = []
+    for c in cards:
+        if c.get("place") not in ("top", "middle", "bottom"):
+            continue
+        px0, px1 = c["cx"] - c["box_w"] / 2, c["cx"] + c["box_w"] / 2
+        for i in range(int(math.ceil(c["in"] * rate)), min(len(chin), int(c["out"] * rate) + 1)):
+            if (np.isfinite(chin[i]) and np.isfinite(top[i]) and x1[i] > px0 and x0[i] < px1
+                    and c["top"] < chin[i] and c["top"] + c["box_h"] > top[i]):
+                out.append((i / rate, c))
+    return out
 
 
 def chin_gaps(cards, track, geo):
